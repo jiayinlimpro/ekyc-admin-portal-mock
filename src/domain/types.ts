@@ -640,7 +640,7 @@ export interface RuleError {
   message: string
 }
 
-/** One field's old and new value, worded for History and audit (DEC-42, DEC-50). */
+/** One field's old and new value, worded for Version history and audit (DEC-42, DEC-50). */
 export interface SettingChange {
   field: string
   from: string

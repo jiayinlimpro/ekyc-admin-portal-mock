@@ -95,3 +95,17 @@ Settings, dashboards) open after **Go to project** on a project card.
 | S34 | KYC-260901-900034 | Atoz Default › Malaysian onboarding (W4) | The merchant also sent this Reference ID to SME app (S35); here liveness stayed below Auto-Reject | REJECTED · SYSTEM. Its own Verification ID; the header search in Default opens this case (DEC-113) |
 | S35 | KYC-260901-900034 | Atoz SME app › SME director check (W3) | Same Reference ID as S34, 20 min ago; SME app had no case for it | APPROVED · SYSTEM: a separate case with its own Verification ID; Default's rejection and cooldown don't apply (projects are isolated, DEC-113) |
 | S21 | KYC-260901-900021 | Atoz Default › Malaysian onboarding (W4) | Face match 86.0 → 87.5 → 88.0 → 89.2; face search finds an existing user (97.6) | PENDING_REVIEW for the face match only; "Existing user found" is shown for information and changes nothing (DEC-105) |
+
+## Flow settings scenarios (DEC-118)
+
+Flow Detail: **Version history** (header button, centred dialog), a revision read-only (`?revision=n`), **Restore this
+version…**, and the platform defaults. Use **Reset demo data** first: Malaysian onboarding is at W4-R2 (R1 = Low / Low).
+
+| # | As | Do | Expected |
+|---|---|---|---|
+| F1 | Tan Mei Ling (`?as=meiling.tan@atoz.example`) | Default › Flows › Malaysian onboarding › Version history | W4-R2 (Current, no View) then W4-R1 "Flow activated"; no History card on the page |
+| F2 | Tan Mei Ling | Version history › View W4-R1 | Strip "Viewing W4-R1 (read-only)"; Face match and Liveness on Low, every card disabled; no Save bar, Integration, Retire or Duplicate; URL `?revision=1`; Back to current shows Standard again |
+| F3 | Tan Mei Ling | View W4-R1 › Restore this version…; complete the reason; Save new revision | Form on Low / Low, reason "Restored from W4-R1: "; nothing saved until Save; then W4-R3 is Current with those settings; Audit Log `FLOW_SETTING_CHANGED`. S12 still shows W4-R1 under Rules applied (DEC-52) |
+| F4 | Ali Bin Ahmad (`?as=ali.ahmad@atoz.example`) | Malaysian onboarding › Version history › View W4-R1 | Read-only view works; no Restore (Flows View only) |
+| F5 | Ahmad Faiz (`?as=faiz.zulkifli@vantage.example`) | Vantage Default › Standard onboarding: choose Standard on Face match, save with a reason; then View W1-R2 › Restore; save | W1-R3 on Standard; restoring W1-R2 brings back the super admin's Advanced 82 / 93 (shown "Advanced (set by platform)") and saves as W1-R4, though he can't type Advanced numbers (DEC-19) |
+| F6 | Tan Mei Ling | Foreigner onboarding (cooldowns 120 / 30) › Cooldown ⋯ › Reset to default | "Changed from default" on the card; both fields go to 0 in the form, the label disappears; saved only with Save new revision. Threshold cards read "Standard · default"; Premium accounts (W5) shows "Changed from default" on Risk Assessment with "Default: 50" per category |

@@ -377,7 +377,7 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
   | Risk minimums per category (DEC-107) | | | read-only (fixed) | ✓ |
   | Developer info: flow ID, sample create-session request | ✓ | ✓ | ✓ | ✓ |
   | ~~Requirements: "Email required at session creation"~~ (removed 2026-11-24, DEC-115) | | | | |
-  | History: who, when, old and new value | ✓ | ✓ | ✓ | ✓ |
+  | History: who, when, old and new value (**changed 2026-12-21:** the Version history dialog, DEC-118) | ✓ | ✓ | ✓ | ✓ |
 
   **(changed 2026-11-25)** [PO 2026-11-25] **Session expiry is not a flow setting:** how long a session link stays valid is
   one fixed value set by the platform (the workflow backend), like Veriff's fixed session validity; merchants rarely need
@@ -448,6 +448,51 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
   - The merchant's API access (DEC-98: live, sandbox only, stopped) shows on the card, as it did on the Integration tab.
   - Industry: Veriff gives each integration its own API key, shared secret and webhook URL; Persona and Onfido keep keys
     and webhooks per account. Ours follows the flow, the level that decides how a session runs.
+- **DEC-118** **(new)** **Version history, viewing a revision, restoring it, and resetting to default** on Flow Detail
+  [agreed 2026-12-21, PO to confirm].
+  - **Version history** button in the Flow Detail header, beside Retire and Duplicate. It opens a **centred dialog**: the
+    flow's revisions newest first, each with its label (`W4-R3`, the newest marked **Current**), saved at, saved by, the
+    reason and the changes (from → to), and a **View** button (not on Current). It replaces the History card at the bottom
+    of Flow Detail. Anyone who can open Flow Detail (Flows View) can use it. A Draft (no revision yet): the button is
+    disabled with the tooltip "No versions yet: activating records `<Version>-R1`" (DEC-78).
+  - **View** closes the dialog and shows Flow Detail in **view mode**:
+    - A strip at the top: "Viewing W4-R2 (read-only) · saved at · by · reason · changes", with **Restore this version…**
+      and **Back to current**.
+    - The cards show that revision's settings, all disabled (name and description are the current ones: a revision holds
+      settings only). The save bar, Integration, Retire and Duplicate are hidden:
+      they act on the live flow, not on a revision (Integration is not part of a revision, DEC-117).
+    - The revision is in the URL (`?revision=2`): a refresh keeps it, Back leaves it, the link can be shared. An unknown
+      number opens the current settings.
+    - Unsaved edits: "Discard unsaved changes?" before view mode opens.
+    - Not audited: flow settings are not personal data (only case opens are, DEC-41).
+  - **Restore this version…** (on the strip only, so a revision is always seen before it is restored) puts that revision's
+    settings into the form and returns to the current settings. Nothing is saved until **Save**:
+    - The reason starts as "Restored from W4-R2: " (editable; minimum length as DEC-53).
+    - Save creates the next revision, like any save (DEC-51: the number is never reused): the same Version history entry,
+      the same audit event (`FLOW_SETTING_CHANGED`), new sessions only (DEC-52). Only the settings are restored, not the
+      name or description.
+    - Shown only to users who may change every setting a revision holds, on an Active flow: Flows Edit **and** "Change
+      verification level and retries" (DEC-104; platform staff hold both through their Flows row). Hidden on Retiring and
+      Inactive flows (read-only). Disabled with the tooltip "Same as the current settings" when nothing would change.
+    - **Advanced thresholds:** restoring brings back custom numbers a user with Calibrate set earlier; anyone who may
+      restore may do this. Typing new numbers still needs Calibrate (DEC-19).
+  - **Default** = the values a new flow starts with: Standard presets (OQ-02), 3 retries per phase (OQ-03), both cooldowns
+    0 (DEC-26), the W5 risk minimums (OQ-34). Platform values only: no merchant or project defaults.
+    - Threshold cards: the Standard button reads **"Standard · default"**; choosing it is the reset.
+    - Retries, Cooldown and (W5) Risk Assessment cards: each field shows "Default: n". When a card differs from the
+      defaults, its header shows "Changed from default" and **⋯ → Reset to default**, which fills the form (saved as
+      usual). The menu needs the permission that edits that card; without it the label still shows. Selfie retries count
+      on W1 only.
+    - Never reset: name, description, accepted documents (no default), W4 risk minimums (fixed), Integration. No "Reset
+      all".
+  - **Save bar:** "N changes · Review" lists every change (from → to) before saving, for every save.
+  - Built 2026-12-22: `src/pages/flows/FlowVersions.tsx`, `DefaultControls.tsx`; rules in `src/domain/flowSettings.ts`
+    (`restoredSettings`, `restoreBlocked`, `differsFromDefault`, `resetToDefault`); the save accepts Advanced numbers that
+    one of the flow's revisions holds (`advancedErrors`, `earlier`).
+  - Industry: Persona, Shopify Flow, Okta Workflows, Nintex and Amazon Connect open an older version read-only in the same
+    editor and restore it as a new draft / version (LaunchDarkly: restoring v3 on v5 creates v6; Auth0: Revert creates a new
+    copy). Per-setting reset to default: VS Code (reset from the setting's menu, changed settings marked), Cloudflare WAF
+    (reset one rule), Auth0 brute-force protection (Default or Custom).
 
 ## Workflow Registry
 - **DEC-56** **(changed again 2026-10-27)** Statuses [FRS][PO 2026-10-20][PO 2026-10-27]:

@@ -1,19 +1,20 @@
-import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router'
-import { AlertTriangle, ArrowLeft } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router'
+import { AlertTriangle, ArrowLeft, History } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAccess } from '@/app/access'
 import { FormField } from '@/components/common/FormField'
 import { OpenQuestionTag } from '@/components/common/OpenQuestionTag'
+import { DisabledReason } from '@/components/common/DisabledReason'
 import { EmptyState, ErrorState } from '@/components/common/States'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { canInProject } from '@/domain/access'
 import { revisionLabel } from '@/domain/flowRules'
-import { MIN_REASON_LENGTH } from '@/domain/flowSettings'
+import { defaultsFor, differsFromDefault, diffFlow, MIN_REASON_LENGTH, resetToDefault, restoreBlocked, restoredSettings, type DefaultCard } from '@/domain/flowSettings'
 import { hasRisk } from '@/domain/registryRules'
-import { RETRY_PHASE_LABELS, RETRY_PHASES, RISK_CATEGORIES, RISK_CATEGORY_LABELS, type DocumentType, type FlowSettings } from '@/domain/types'
+import { RISK_CATEGORIES, RISK_CATEGORY_LABELS, type DocumentType, type Flow, type FlowRevision, type FlowSettings } from '@/domain/types'
 import { errorMessage, useLoad } from '@/hooks/useLoad'
 import { formatMyt } from '@/lib/format'
 import { DOCUMENT_TYPE_LABELS } from '@/lib/labels'
@@ -25,46 +26,58 @@ import { RetriesCard } from './RetriesCard'
 import { ThresholdCard } from './ThresholdCard'
 import { Card } from '../projects/settingsUi'
 import { FlowIntegration } from './FlowIntegration'
+import { ChangedFromDefault } from './DefaultControls'
+import { defaultHint, labelOf } from './flowLabels'
+import { ReviewChangesDialog, VersionHistoryDialog, ViewingStrip } from './FlowVersions'
 
 const DOCUMENTS: DocumentType[] = ['MYKAD', 'PASSPORT', 'DRIVING_LICENSE']
-
-/** History wording for the fields recorded by flowSettings.diffFlow. */
-const FIELD_LABELS: Record<string, string> = {
-  name: 'Name',
-  description: 'Description',
-  'checks.FACE_MATCH.threshold': 'Face match threshold',
-  'checks.LIVENESS.threshold': 'Liveness threshold',
-  ...Object.fromEntries(RETRY_PHASES.map((p) => [`retries.${p}`, `${RETRY_PHASE_LABELS[p]} retries allowed`])),
-  cooldownMin: 'Cooldown after Rejected (min)',
-  unsuccessfulCooldownMin: 'Cooldown after Unsuccessful (min)',
-  acceptedDocuments: 'Accepted documents',
-  'risk.enabled': 'Risk assessment on',
-  ...Object.fromEntries(RISK_CATEGORIES.map((c) => [`risk.minimums.${c}`, `${RISK_CATEGORY_LABELS[c]} minimum`])),
-}
 
 const numberOrNaN = (s: string) => (s.trim() === '' ? Number.NaN : Number(s))
 const shown = (n: number) => (Number.isFinite(n) ? String(n) : '')
 
-function Editor({ detail, onSaved }: { detail: FlowDetail; onSaved: () => void }) {
-  const actor = useSession((s) => s.actor)
+/** What the user may do on this flow (DEC-70, DEC-99, DEC-102, DEC-117, DEC-118). */
+function useFlowAccess(flow: Flow) {
   const { account, projects } = useAccess()
-  const { flow, entry } = detail
   const project = projects.find((p) => p.projectId === flow.projectId)
-  const canSetAdvanced = !!account && !!project && canInProject(account, 'setAdvancedThresholds', project)
-  // REQ: DEC-70 — thresholds, retries and risk minimums need Change verification level and retries.
-  const canChangeLevel = !!account && !!project && canInProject(account, 'changeVerificationLevel', project)
+  const can = (a: Parameters<typeof canInProject>[1]) => !!account && !!project && canInProject(account, a, project)
   // REQ: DEC-99 / DEC-102 — Flows View is read-only; saving needs Edit (staff: Flows Edit).
-  const canEdit = !!account && !!project && canInProject(account, 'editFlows', project)
-  const editable = canEdit && (flow.status === 'DRAFT' || flow.status === 'ACTIVE')
-  const canViewIntegration = !!account && !!project && canInProject(account, 'viewIntegration', project) // REQ: DEC-117
-  const [draft, setDraft] = useState<FlowEdit>({ name: flow.name, description: flow.description, settings: structuredClone(flow.settings) })
-  const [reason, setReason] = useState('')
+  const canEdit = can('editFlows')
+  // REQ: DEC-70 — thresholds, retries and risk minimums need Change verification level and retries.
+  return { canEdit, canChangeLevel: can('changeVerificationLevel'), canSetAdvanced: can('setAdvancedThresholds'), canViewIntegration: can('viewIntegration') /* REQ: DEC-117 */ }
+}
+
+function Editor({
+  detail,
+  onSaved,
+  viewing,
+  restoreFrom,
+  onDirtyChange,
+}: {
+  detail: FlowDetail
+  onSaved: () => void
+  viewing?: FlowRevision // REQ: DEC-118 — view mode: this revision, read-only
+  restoreFrom?: FlowRevision // REQ: DEC-118 — Restore: this revision's settings start in the form
+  onDirtyChange: (dirty: boolean) => void
+}) {
+  const actor = useSession((s) => s.actor)
+  const { flow, entry } = detail
+  const { canEdit, canChangeLevel, canSetAdvanced, canViewIntegration } = useFlowAccess(flow)
+  const editable = !viewing && canEdit && (flow.status === 'DRAFT' || flow.status === 'ACTIVE')
+  const shownRevision = viewing ?? restoreFrom
+  const [draft, setDraft] = useState<FlowEdit>(() => ({ name: flow.name, description: flow.description, settings: shownRevision ? restoredSettings(shownRevision, entry) : structuredClone(flow.settings) }))
+  const [reason, setReason] = useState(restoreFrom ? `Restored from ${labelOf(flow, restoreFrom)}: ` : '')
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   const set = (s: Partial<FlowSettings>) => setDraft({ ...draft, settings: { ...draft.settings, ...s } })
   const s = draft.settings
-  const dirty = JSON.stringify(draft) !== JSON.stringify({ name: flow.name, description: flow.description, settings: flow.settings })
+  const changes = viewing ? [] : diffFlow(flow, draft)
+  const dirty = changes.length > 0
   const nextRevision = flow.status === 'ACTIVE' ? `${flow.workflowVersion}-R${flow.revision + 1}` : undefined
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
+  // REQ: DEC-118 — the defaults: "Changed from default" and ⋯ → Reset to default, with the permission that edits the card.
+  const defaults = defaultsFor(entry)
+  const resetter = (card: DefaultCard, allowed: boolean) => (allowed ? () => setDraft({ ...draft, settings: resetToDefault(card, draft.settings, entry) }) : undefined)
 
   const save = async () => {
     setBusy(true)
@@ -84,8 +97,8 @@ function Editor({ detail, onSaved }: { detail: FlowDetail; onSaved: () => void }
 
   return (
     <div className="space-y-4 pb-28">
-      {!canEdit && <p className="rounded-md bg-muted px-3 py-2 text-sm">Read-only: you can view this flow but not change it.</p>}
-      {canEdit && !editable && <p className="rounded-md bg-muted px-3 py-2 text-sm">{flow.status === 'RETIRING' ? 'Retiring' : 'Inactive'} flows are read-only: they keep their last settings.</p>}
+      {!viewing && !canEdit && <p className="rounded-md bg-muted px-3 py-2 text-sm">Read-only: you can view this flow but not change it.</p>}
+      {!viewing && canEdit && !editable && <p className="rounded-md bg-muted px-3 py-2 text-sm">{flow.status === 'RETIRING' ? 'Retiring' : 'Inactive'} flows are read-only: they keep their last settings.</p>}
 
       <Card title="General">
         <fieldset disabled={!editable} className="grid gap-4 sm:grid-cols-2">
@@ -111,16 +124,24 @@ function Editor({ detail, onSaved }: { detail: FlowDetail; onSaved: () => void }
         ))}
       </section>
       {/* REQ: DEC-108 — retries per phase, apart from the thresholds. */}
-      <RetriesCard entry={entry} value={s.retries} onChange={(retries) => set({ retries })} disabled={!editable || !canChangeLevel} errors={errors} />
+      <RetriesCard
+        entry={entry}
+        value={s.retries}
+        onChange={(retries) => set({ retries })}
+        disabled={!editable || !canChangeLevel}
+        errors={errors}
+        changedFromDefault={differsFromDefault('retries', s, entry)}
+        onReset={resetter('retries', editable && canChangeLevel)}
+      />
 
       {/* REQ: DEC-26 / DEC-112 / DEC-113 — the case's status picks the cooldown, whichever phase ended it. */}
-      <Card title="Cooldown">
+      <Card title="Cooldown" aside={<ChangedFromDefault card="Cooldown" changed={differsFromDefault('cooldown', s, entry)} onReset={resetter('cooldown', editable)} />}>
         <fieldset disabled={!editable} className="grid gap-4 sm:grid-cols-2">
           <legend className="sr-only">Cooldown</legend>
-          <FormField id="fl-cooldown" label="Cooldown after Rejected (min)" hint="How long the same Reference ID waits before a new session after a rejection, by the engine or a reviewer. 0 = no wait." error={errors.cooldownMin}>
+          <FormField id="fl-cooldown" label="Cooldown after Rejected (min)" hint={`How long the same Reference ID waits before a new session after a rejection, by the engine or a reviewer. 0 = no wait. ${defaultHint(defaults.cooldownMin)}.`} error={errors.cooldownMin}>
             <Input id="fl-cooldown" type="number" min={0} step={1} value={shown(s.cooldownMin)} onChange={(e) => set({ cooldownMin: numberOrNaN(e.target.value) })} aria-invalid={!!errors.cooldownMin} />
           </FormField>
-          <FormField id="fl-unsuccessful-cooldown" label="Cooldown after Unsuccessful (min)" hint="How long the same Reference ID waits before a new session after Unsuccessful: no usable ID image or selfie when retries ran out. 0 = no wait." error={errors.unsuccessfulCooldownMin}>
+          <FormField id="fl-unsuccessful-cooldown" label="Cooldown after Unsuccessful (min)" hint={`How long the same Reference ID waits before a new session after Unsuccessful: no usable ID image or selfie when retries ran out. 0 = no wait. ${defaultHint(defaults.unsuccessfulCooldownMin)}.`} error={errors.unsuccessfulCooldownMin}>
             <Input id="fl-unsuccessful-cooldown" type="number" min={0} step={1} value={shown(s.unsuccessfulCooldownMin)} onChange={(e) => set({ unsuccessfulCooldownMin: numberOrNaN(e.target.value) })} aria-invalid={!!errors.unsuccessfulCooldownMin} />
           </FormField>
         </fieldset>
@@ -152,7 +173,15 @@ function Editor({ detail, onSaved }: { detail: FlowDetail; onSaved: () => void }
 
       {/* REQ: DEC-107 — one minimum per category (0–100, higher = more genuine). W5: set by the flow; W4: fixed, read-only. */}
       {hasRisk(entry) && s.risk && (
-        <Card title="Risk Assessment" aside={<OpenQuestionTag id="OQ-34" />}>
+        <Card
+          title="Risk Assessment"
+          aside={
+            <span className="flex items-center gap-2">
+              <ChangedFromDefault card="Risk Assessment" changed={differsFromDefault('risk', s, entry)} onReset={resetter('risk', editable && canChangeLevel && !!entry.riskMinimumsPerFlow)} />
+              <OpenQuestionTag id="OQ-34" />
+            </span>
+          }
+        >
           <p className="mb-3 text-sm text-muted-foreground">
             {entry.riskMinimumsPerFlow ? 'One minimum per category.' : `Fixed by the platform for ${entry.code}.`} A category below its minimum makes the risk result High risk: a case that
             passed every check goes to Pending Review. Risk never rejects.
@@ -160,7 +189,7 @@ function Editor({ detail, onSaved }: { detail: FlowDetail; onSaved: () => void }
           <fieldset disabled={!editable || !canChangeLevel || !entry.riskMinimumsPerFlow} className="grid max-w-3xl gap-3 sm:grid-cols-4">
             <legend className="sr-only">Risk minimums</legend>
             {RISK_CATEGORIES.map((c) => (
-              <FormField key={c} id={`fl-risk-${c}`} label={`${RISK_CATEGORY_LABELS[c]} minimum`} error={errors[`risk.minimums.${c}`]}>
+              <FormField key={c} id={`fl-risk-${c}`} label={`${RISK_CATEGORY_LABELS[c]} minimum`} hint={entry.riskMinimumsPerFlow && defaults.risk ? defaultHint(defaults.risk.minimums[c]) : undefined} error={errors[`risk.minimums.${c}`]}>
                 <Input
                   id={`fl-risk-${c}`}
                   type="number"
@@ -178,34 +207,8 @@ function Editor({ detail, onSaved }: { detail: FlowDetail; onSaved: () => void }
         </Card>
       )}
 
-      {/* REQ: DEC-117 — the flow's API keys and webhook; saved at once, outside the revision below. */}
-      <FlowIntegration flow={flow} canView={canViewIntegration} />
-
-      <Card title="History">
-        {detail.revisions.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No revisions yet: the first activation records {flow.workflowVersion}-R1.</p>
-        ) : (
-          <ol className="space-y-3">
-            {[...detail.revisions].reverse().map((r) => (
-              <li key={r.revision} className="text-sm">
-                <div className="font-medium">
-                  <span className="font-mono">{flow.workflowVersion}-R{r.revision}</span> · {formatMyt(r.savedAt)} MYT · {r.savedBy.fullName}
-                </div>
-                <div className="text-muted-foreground">“{r.reason}”</div>
-                {r.changes.length > 0 && (
-                  <ul className="mt-1 list-disc pl-5 text-xs">
-                    {r.changes.map((c) => (
-                      <li key={c.field}>
-                        {FIELD_LABELS[c.field] ?? c.field}: {c.from} → {c.to}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ol>
-        )}
-      </Card>
+      {/* REQ: DEC-117 — the flow's API keys and webhook; saved at once, not part of a revision, so not in view mode (DEC-118). */}
+      {!viewing && <FlowIntegration flow={flow} canView={canViewIntegration} />}
 
       {editable && (
         <div className="fixed right-0 bottom-0 left-0 z-20 border-t bg-background/95 px-6 py-3 backdrop-blur lg:left-60" role="region" aria-label="Save changes">
@@ -217,18 +220,29 @@ function Editor({ detail, onSaved }: { detail: FlowDetail; onSaved: () => void }
             ) : (
               <p className="flex-1 text-sm text-muted-foreground">Draft: save freely. Full validation runs when you activate.</p>
             )}
-            {nextRevision && dirty && <p className="text-xs text-muted-foreground">Creates {nextRevision} · applies to new sessions only</p>}
+            {/* REQ: DEC-118 — every change, from → to, before saving. */}
+            {dirty && (
+              <p className="text-xs text-muted-foreground">
+                {changes.length} change{changes.length === 1 ? '' : 's'} ·{' '}
+                <button type="button" className="font-medium text-blue-700 underline-offset-2 hover:underline dark:text-blue-400" onClick={() => setReviewing(true)}>
+                  Review
+                </button>
+                {nextRevision && <> · Creates {nextRevision} · applies to new sessions only</>}
+              </p>
+            )}
             <Button disabled={busy || !dirty} onClick={() => void save()}>
               {busy ? 'Saving…' : flow.status === 'ACTIVE' ? 'Save new revision' : 'Save draft'}
             </Button>
           </div>
         </div>
       )}
+      <ReviewChangesDialog changes={changes} open={reviewing} onOpenChange={setReviewing} />
     </div>
   )
 }
 
 // REQ: DEC-50 … DEC-53, DEC-94 — one flow's settings; only what applies to its workflow version.
+// REQ: DEC-118 — Version history in the header; `?revision=n` shows that revision read-only (view mode).
 export function FlowDetailPage() {
   const { flowId = '' } = useParams()
   const actor = useSession((s) => s.actor)
@@ -239,7 +253,14 @@ export function FlowDetailPage() {
   // REQ: DEC-102 — Activate / retire and Duplicate each need their own permission.
   const { account, projects } = useAccess()
   const flowProject = d && projects.find((p) => p.projectId === d.flow.projectId)
-  const may = (a: 'activateFlows' | 'createFlows') => !!account && !!flowProject && canInProject(account, a, flowProject)
+  const may = (a: 'activateFlows' | 'createFlows' | 'editFlows' | 'changeVerificationLevel') => !!account && !!flowProject && canInProject(account, a, flowProject)
+  const [sp, setSp] = useSearchParams()
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [restoreFrom, setRestoreFrom] = useState<FlowRevision>()
+  const dirty = useRef(false)
+  const onDirtyChange = useCallback((v: boolean) => {
+    dirty.current = v
+  }, [])
 
   // REQ: DEC-96 — settings work on one project: follow the flow's project in the header.
   useEffect(() => {
@@ -267,6 +288,28 @@ export function FlowDetailPage() {
   }
   if (!d) return <div className="mx-auto h-40 max-w-[1100px] animate-pulse rounded-lg bg-muted" aria-busy aria-label="Loading flow" />
   const f = d.flow
+  // REQ: DEC-118 — an unknown number, or the current one, shows the current settings.
+  const viewing = d.revisions.find((r) => r.revision === Number(sp.get('revision')) && r.revision !== f.revision)
+  // REQ: DEC-118 — Restore: only on an Active flow, for users who may change every setting a revision holds.
+  const canRestore = f.status === 'ACTIVE' && may('editFlows') && may('changeVerificationLevel')
+  const goTo = (r?: FlowRevision) =>
+    setSp((prev) => {
+      const next = new URLSearchParams(prev)
+      if (r) next.set('revision', String(r.revision))
+      else next.delete('revision')
+      return next
+    })
+  const view = (r: FlowRevision) => {
+    if (dirty.current && !window.confirm('Discard unsaved changes?')) return
+    setHistoryOpen(false)
+    setRestoreFrom(undefined)
+    goTo(r)
+  }
+  const restore = (r: FlowRevision) => {
+    setRestoreFrom(r)
+    goTo(undefined)
+    toast.success(`${labelOf(f, r)} settings are in the form`, { description: 'Nothing is saved yet: give a reason and save to apply them as a new revision.' })
+  }
 
   return (
     <div className="mx-auto max-w-[1100px] space-y-4">
@@ -289,12 +332,24 @@ export function FlowDetailPage() {
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          {may('activateFlows') && f.status !== 'ACTIVE' && (
+          {d.revisions.length === 0 ? (
+            <DisabledReason reason={`No versions yet: activating records ${f.workflowVersion}-R1`}>
+              <Button size="sm" variant="outline" disabled>
+                <History aria-hidden /> Version history
+              </Button>
+            </DisabledReason>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setHistoryOpen(true)}>
+              <History aria-hidden /> Version history
+            </Button>
+          )}
+          {/* REQ: DEC-118 — these act on the live flow, not on a revision: hidden in view mode. */}
+          {!viewing && may('activateFlows') && f.status !== 'ACTIVE' && (
             <Button size="sm" onClick={() => void act(() => flowService.activate(f.flowId, actor), `${f.name} activated`)}>
               Activate
             </Button>
           )}
-          {may('activateFlows') && f.status === 'ACTIVE' && (
+          {!viewing && may('activateFlows') && f.status === 'ACTIVE' && (
             <Button
               size="sm"
               variant="outline"
@@ -303,14 +358,26 @@ export function FlowDetailPage() {
               Retire
             </Button>
           )}
-          {may('createFlows') && (
+          {!viewing && may('createFlows') && (
             <Button size="sm" variant="outline" onClick={() => void act(() => flowService.duplicate(f.flowId, actor), `${f.name} duplicated as Draft`)}>
               Duplicate
             </Button>
           )}
         </div>
       </header>
-      <Editor key={`${f.flowId}|${f.revision}|${f.status}|${f.updatedAt}`} detail={d} onSaved={detail.reload} />
+      {viewing && <ViewingStrip flow={f} revision={viewing} restore={canRestore ? { blocked: restoreBlocked(f.settings, viewing, d.entry), onRestore: () => restore(viewing) } : undefined} onBack={() => goTo(undefined)} />}
+      <Editor
+        key={`${f.flowId}|${f.revision}|${f.status}|${f.updatedAt}|${viewing?.revisionId ?? ''}|${restoreFrom?.revisionId ?? ''}`}
+        detail={d}
+        viewing={viewing}
+        restoreFrom={viewing ? undefined : restoreFrom}
+        onDirtyChange={onDirtyChange}
+        onSaved={() => {
+          setRestoreFrom(undefined)
+          detail.reload()
+        }}
+      />
+      <VersionHistoryDialog flow={f} revisions={d.revisions} open={historyOpen} onOpenChange={setHistoryOpen} onView={view} />
     </div>
   )
 }

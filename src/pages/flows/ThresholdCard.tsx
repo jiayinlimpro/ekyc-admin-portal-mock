@@ -118,7 +118,8 @@ export function ThresholdCard({
                   on ? 'border-foreground bg-foreground/5 font-medium' : 'hover:bg-muted',
                 )}
               >
-                <span className="block">{p === 'ADVANCED' && locked ? 'Advanced (set by platform)' : PRESET_LABELS[p]}</span>
+                {/* REQ: DEC-118 — Standard is the platform default; choosing it is the reset. */}
+                <span className="block">{p === 'ADVANCED' && locked ? 'Advanced (set by platform)' : p === 'STANDARD' ? `${PRESET_LABELS[p]} · default` : PRESET_LABELS[p]}</span>
                 <span className="block text-xs text-muted-foreground tabular-nums">{nums ? `reject < ${nums.autoReject} · approve ≥ ${nums.autoPass}` : 'custom values'}</span>
               </button>
             )

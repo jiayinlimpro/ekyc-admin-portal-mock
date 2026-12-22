@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advancedErrors, createFlow, diffFlow, newFlowSettings, saveFlow, validateFlow } from './flowSettings'
+import { advancedErrors, createFlow, defaultsFor, differsFromDefault, diffFlow, newFlowSettings, resetToDefault, restoreBlocked, restoredSettings, saveFlow, validateFlow } from './flowSettings'
 import type { Flow, FlowSettings, RegistryEntry, RiskScores } from './types'
 import { fx } from '@/lib/ids'
 
@@ -94,6 +94,12 @@ describe('Advanced is Super admin only (DEC-19)', () => {
     expect(advancedErrors(set, base, false)).toEqual([])
     expect(advancedErrors(set, adv(80, 93), false)).toHaveLength(1)
   })
+
+  it('Given Advanced numbers an earlier revision holds, when a merchant user restores them, then allowed; other numbers are not (DEC-118)', () => {
+    const r2 = adv(82, 93)
+    expect(advancedErrors(base, r2, false, [base, r2])).toEqual([])
+    expect(advancedErrors(base, adv(82, 94), false, [base, r2])).toHaveLength(1)
+  })
 })
 
 describe('save with revision (DEC-51, DEC-52)', () => {
@@ -133,5 +139,60 @@ describe('save with revision (DEC-51, DEC-52)', () => {
   it('Given a diff, then accepted documents compare as a set', () => {
     const f = active()
     expect(diffFlow(f, { ...f, settings: { ...f.settings, acceptedDocuments: ['PASSPORT', 'MYKAD'] } })).toEqual([{ field: 'acceptedDocuments', from: 'MYKAD', to: 'MYKAD, PASSPORT' }])
+  })
+})
+
+describe('version history: restore a revision (DEC-118)', () => {
+  it('Given a revision with other settings, then Restore puts them in the form; with the same settings, Restore is disabled with the reason', () => {
+    const current = complete(newFlowSettings(W4))
+    const r1 = { settings: { ...current, checks: { FACE_MATCH: { threshold: { preset: 'LOW' as const } }, LIVENESS: { threshold: { preset: 'LOW' as const } } } } }
+    expect(restoredSettings(r1, W4).checks.FACE_MATCH.threshold).toEqual({ preset: 'LOW' })
+    expect(restoreBlocked(current, r1, W4)).toBeUndefined()
+    expect(restoreBlocked(current, { settings: structuredClone(current) }, W4)).toBe('Same as the current settings')
+  })
+
+  it('Given a revision saved before the version gained a RISK step, then it restores on the default minimums (DEC-115)', () => {
+    const old = { settings: { ...complete(newFlowSettings(W1)), risk: undefined } }
+    expect(restoredSettings(old, W4).risk).toEqual({ enabled: true, minimums: { EXIF: 50, NOISE: 50, EMAIL_VALIDITY: 50, OSINT: 50 } })
+  })
+
+  it('Given a restored Advanced revision, when a merchant user saves it with a reason, then the next revision (never a reused number, DEC-51)', () => {
+    const f = active()
+    const r1 = { ...f.settings, checks: { ...f.settings.checks, FACE_MATCH: { threshold: { preset: 'ADVANCED' as const, autoReject: 82, autoPass: 93 } } } }
+    const ctx = { entry: W4, canSetAdvanced: false, reason: 'Restored from W4-R1: back to the agreed band', earlier: [r1, f.settings] }
+    const r = saveFlow(f, { ...f, settings: restoredSettings({ settings: r1 }, W4) }, ctx, NOW, OWNER)
+    expect('flow' in r && r.flow.revision).toBe(3)
+  })
+})
+
+describe('defaults and Reset to default (DEC-118)', () => {
+  const W5 = { ...W4, code: 'W5', riskMinimumsPerFlow: true }
+
+  it('Given the defaults, then they are what a new flow starts with: Standard, 3 retries, cooldowns 0, risk minimums 50', () => {
+    expect(defaultsFor(W4)).toEqual(newFlowSettings(W4))
+  })
+
+  it('Given a card off its defaults, then "Changed from default"; Reset to default puts back only that card', () => {
+    const s = { ...complete(newFlowSettings(W4)), retries: { DOCUMENT: 5, SELFIE: 3, LIVENESS: 1 }, cooldownMin: 60 }
+    expect(differsFromDefault('retries', s, W4)).toBe(true)
+    expect(differsFromDefault('cooldown', s, W4)).toBe(true)
+    const reset = resetToDefault('retries', s, W4)
+    expect(reset.retries).toEqual({ DOCUMENT: 3, SELFIE: 3, LIVENESS: 3 })
+    expect(reset.cooldownMin).toBe(60) // the other card keeps its value
+    expect(resetToDefault('cooldown', s, W4)).toMatchObject({ cooldownMin: 0, unsuccessfulCooldownMin: 0 })
+  })
+
+  it('Given W4 (no selfie step), then Selfie retries neither count as changed nor get reset (DEC-108)', () => {
+    const s = { ...complete(newFlowSettings(W4)), retries: { DOCUMENT: 3, SELFIE: 2, LIVENESS: 3 } }
+    expect(differsFromDefault('retries', s, W4)).toBe(false)
+    expect(resetToDefault('retries', s, W4).retries.SELFIE).toBe(2)
+    expect(differsFromDefault('retries', s, W1)).toBe(true)
+  })
+
+  it('Given risk minimums, then only W5 (set per flow) has a default to reset; W4 is fixed (DEC-107)', () => {
+    const s = { ...complete(newFlowSettings(W4)), risk: { enabled: true, minimums: { EXIF: 40, NOISE: 60, EMAIL_VALIDITY: 50, OSINT: 30 } } }
+    expect(differsFromDefault('risk', s, W5)).toBe(true)
+    expect(differsFromDefault('risk', s, { ...W4, riskMinimumsPerFlow: false })).toBe(false)
+    expect(resetToDefault('risk', s, W5).risk!.minimums).toEqual({ EXIF: 50, NOISE: 50, EMAIL_VALIDITY: 50, OSINT: 50 })
   })
 })

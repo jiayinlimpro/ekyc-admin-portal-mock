@@ -2,7 +2,7 @@
 import { hasRisk } from './registryRules'
 import { DEFAULT_COOLDOWN_MIN, DEFAULT_RISK_MINIMUMS, RETRY_LIMITS } from './openQuestions'
 import { PRESET_LABELS, resolveThreshold } from './thresholds'
-import { CHECKS, RETRY_PHASE_LABELS, RETRY_PHASES, RISK_CATEGORIES, RISK_CATEGORY_LABELS, type Check, type Flow, type FlowSettings, type Project, type RegistryEntry, type RuleError, type SettingChange, type ThresholdChoice } from './types'
+import { CHECKS, RETRY_PHASE_LABELS, RETRY_PHASES, RISK_CATEGORIES, RISK_CATEGORY_LABELS, type Check, type Flow, type FlowRevision, type FlowSettings, type Project, type RegistryEntry, type RuleError, type SettingChange, type ThresholdChoice } from './types'
 
 type By = Flow['updatedBy']
 
@@ -99,17 +99,19 @@ export function validateFlow(flow: Pick<Flow, 'name' | 'settings'>, entry: Pick<
 }
 
 /**
- * REQ: DEC-19 — only Super admin sets Advanced values. Anyone who may edit the flow can move from Advanced back to a
- * preset, but cannot create Advanced values or change them.
+ * REQ: DEC-19 — only Super admin (or staff with Calibrate, DEC-99) sets Advanced values. Anyone who may edit the flow can
+ * move from Advanced back to a preset, but cannot create Advanced values or change them.
+ * REQ: DEC-118 — restoring a revision may bring back Advanced values a Calibrate holder set earlier: `earlier` are the
+ * flow's saved revisions; numbers equal to one of them are allowed, new numbers are not.
  */
-export function advancedErrors(base: Pick<FlowSettings, 'checks'>, next: Pick<FlowSettings, 'checks'>, canSetAdvanced: boolean): RuleError[] {
+export function advancedErrors(base: Pick<FlowSettings, 'checks'>, next: Pick<FlowSettings, 'checks'>, canSetAdvanced: boolean, earlier: readonly Pick<FlowSettings, 'checks'>[] = []): RuleError[] {
   if (canSetAdvanced) return []
+  const same = (a: ThresholdChoice, n: Extract<ThresholdChoice, { preset: 'ADVANCED' }>) => a.preset === 'ADVANCED' && a.autoReject === n.autoReject && a.autoPass === n.autoPass
   return CHECKS.flatMap((c) => {
-    const b = base.checks[c].threshold
     const n = next.checks[c].threshold
     if (n.preset !== 'ADVANCED') return []
-    const unchanged = b.preset === 'ADVANCED' && b.autoReject === n.autoReject && b.autoPass === n.autoPass
-    return unchanged ? [] : [{ field: `checks.${c}.threshold`, message: 'Only Super admin can set Advanced thresholds' }]
+    const known = [base, ...earlier].some((s) => same(s.checks[c].threshold, n))
+    return known ? [] : [{ field: `checks.${c}.threshold`, message: 'Only Super admin can set Advanced thresholds' }]
   })
 }
 
@@ -124,7 +126,7 @@ const show = {
   num: (n: number) => (Number.isFinite(n) ? String(n) : '—'),
 }
 
-/** Field-level changes, worded for the History section and the FLOW_SETTING_CHANGED audit entry (old and new value). */
+/** Field-level changes, worded for Version history and the FLOW_SETTING_CHANGED audit entry (old and new value). */
 export function diffFlow(base: Pick<Flow, 'name' | 'description' | 'settings'>, next: Pick<Flow, 'name' | 'description' | 'settings'>): FlowChange[] {
   const out: FlowChange[] = []
   const push = (field: string, from: string, to: string) => {
@@ -159,14 +161,14 @@ export function editError(flow: Pick<Flow, 'status'>): string | undefined {
 export function saveFlow(
   flow: Flow,
   next: Pick<Flow, 'name' | 'description' | 'settings'>,
-  ctx: { entry: Pick<RegistryEntry, 'phases' | 'configurableChecks'>; canSetAdvanced: boolean; reason: string },
+  ctx: { entry: Pick<RegistryEntry, 'phases' | 'configurableChecks'>; canSetAdvanced: boolean; reason: string; earlier?: readonly Pick<FlowSettings, 'checks'>[] },
   now: Date,
   by: By,
 ): { errors: RuleError[] } | { flow: Flow; changes: FlowChange[] } {
   const locked = editError(flow)
   if (locked) return { errors: [{ field: 'status', message: locked }] }
   const validation = validateFlow(next, ctx.entry).filter((e) => flow.status === 'ACTIVE' || e.field === 'name')
-  const errors = [...validation, ...advancedErrors(flow.settings, next.settings, ctx.canSetAdvanced)]
+  const errors = [...validation, ...advancedErrors(flow.settings, next.settings, ctx.canSetAdvanced, ctx.earlier)]
   const changes = diffFlow(flow, next)
   if (changes.length === 0) errors.push({ field: 'form', message: 'There are no changes to save.' })
   if (flow.status === 'ACTIVE' && ctx.reason.trim().length < MIN_REASON_LENGTH) {
@@ -183,4 +185,53 @@ export function saveFlow(
     updatedBy: by,
   }
   return { flow: saved, changes }
+}
+
+// ── Version history, restore and defaults (DEC-118) ─────────────────────────────────────────────────────────────────
+
+/** REQ: DEC-108 — the retry phases this version has (Selfie only with a selfie step, W1). */
+export function retryPhasesFor(entry: Pick<RegistryEntry, 'phases'>) {
+  return RETRY_PHASES.filter((p) => p !== 'SELFIE' || entry.phases.includes('SELFIE_CAPTURE'))
+}
+
+/**
+ * REQ: DEC-118 — a revision's settings as they would go into the form: the version's current shape (DEC-115: risk
+ * minimums added on the defaults when the version gained a RISK step later).
+ */
+export function restoredSettings(revision: Pick<FlowRevision, 'settings'>, entry: Pick<RegistryEntry, 'phases'>): FlowSettings {
+  return settingsForVersion(structuredClone(revision.settings), entry)
+}
+
+/** REQ: DEC-118 / DEC-78 — why Restore is disabled now: the revision holds the current settings. */
+export function restoreBlocked(current: FlowSettings, revision: Pick<FlowRevision, 'settings'>, entry: Pick<RegistryEntry, 'phases'>): string | undefined {
+  const at = (settings: FlowSettings) => ({ name: '', description: '', settings: settingsForVersion(settings, entry) })
+  return diffFlow(at(current), at(restoredSettings(revision, entry))).length === 0 ? 'Same as the current settings' : undefined
+}
+
+/** The cards with a platform default and a "Reset to default" (DEC-118). Thresholds reset by choosing Standard. */
+export type DefaultCard = 'retries' | 'cooldown' | 'risk'
+
+/** REQ: DEC-118 — the defaults are the values a new flow starts with (newFlowSettings): platform values only. */
+export function defaultsFor(entry: Pick<RegistryEntry, 'phases'>): FlowSettings {
+  return newFlowSettings(entry)
+}
+
+/**
+ * REQ: DEC-118 — the card differs from the defaults (header "Changed from default"). Only the fields the version shows:
+ * Selfie retries on W1 only; risk minimums only where the flow sets them (W5).
+ */
+export function differsFromDefault(card: DefaultCard, s: FlowSettings, entry: Pick<RegistryEntry, 'phases'> & Partial<Pick<RegistryEntry, 'riskMinimumsPerFlow'>>): boolean {
+  const d = defaultsFor(entry)
+  if (card === 'retries') return retryPhasesFor(entry).some((p) => s.retries[p] !== d.retries[p])
+  if (card === 'cooldown') return s.cooldownMin !== d.cooldownMin || s.unsuccessfulCooldownMin !== d.unsuccessfulCooldownMin
+  if (!entry.riskMinimumsPerFlow || !s.risk || !d.risk) return false
+  return RISK_CATEGORIES.some((c) => s.risk!.minimums[c] !== d.risk!.minimums[c])
+}
+
+/** REQ: DEC-118 — one card back to its defaults, in the form only (saved as usual). Other cards are untouched. */
+export function resetToDefault(card: DefaultCard, s: FlowSettings, entry: Pick<RegistryEntry, 'phases'>): FlowSettings {
+  const d = defaultsFor(entry)
+  if (card === 'retries') return { ...s, retries: { ...s.retries, ...Object.fromEntries(retryPhasesFor(entry).map((p) => [p, d.retries[p]])) } }
+  if (card === 'cooldown') return { ...s, cooldownMin: d.cooldownMin, unsuccessfulCooldownMin: d.unsuccessfulCooldownMin }
+  return d.risk ? { ...s, risk: { enabled: true, minimums: { ...d.risk.minimums } } } : s
 }

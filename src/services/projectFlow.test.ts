@@ -133,6 +133,18 @@ describe('flowService settings and lifecycle (DEC-51 … DEC-53, DEC-94)', () =>
     expect((await flowService.save(fx('FLW-0004'), next, 'Custom band for directors', ADMIN)).settings.checks.FACE_MATCH.threshold).toMatchObject({ preset: 'ADVANCED' })
   })
 
+  it('Given Advanced numbers in an earlier revision, when the merchant Owner restores that revision, then saved as the next revision; new numbers stay refused (DEC-118)', async () => {
+    // FLW-0005: R2 holds the Super admin's Advanced face match band (82 / 93).
+    const { flow, revisions } = await flowService.get(fx('FLW-0005'), VANTAGE_OWNER)
+    const base = { name: flow.name, description: flow.description }
+    await flowService.save(fx('FLW-0005'), { ...base, settings: { ...flow.settings, checks: { ...flow.settings.checks, FACE_MATCH: { threshold: { preset: 'STANDARD' } } } } }, 'Back to Standard for a trial', VANTAGE_OWNER)
+    const restored = await flowService.save(fx('FLW-0005'), { ...base, settings: revisions[1].settings }, 'Restored from W1-R2: trial over', VANTAGE_OWNER)
+    expect(restored).toMatchObject({ revision: 4, settings: { checks: { FACE_MATCH: { threshold: { preset: 'ADVANCED', autoReject: 82, autoPass: 93 } } } } })
+    expect(await lastAudit('FLOW_SETTING_CHANGED')).toMatchObject({ details: { flowId: fx('FLW-0005'), revision: 4, reason: 'Restored from W1-R2: trial over' } })
+    const typed = { ...revisions[1].settings, checks: { ...revisions[1].settings.checks, FACE_MATCH: { threshold: { preset: 'ADVANCED' as const, autoReject: 80, autoPass: 93 } } } }
+    await expectError(flowService.save(fx('FLW-0005'), { ...base, settings: typed }, 'Slightly looser band', VANTAGE_OWNER), 'VALIDATION', 'Only Super admin can set Advanced thresholds')
+  })
+
   it('Given a new Draft, then it saves freely, activates only when complete, and the first activation records R1', async () => {
     const f = await flowService.create(fx('PRJ-0001'), { name: 'Students', description: '', workflowVersion: 'W4' }, OWNER)
     await expectError(flowService.activate(f.flowId, OWNER), 'VALIDATION')

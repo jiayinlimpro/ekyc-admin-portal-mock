@@ -9,14 +9,15 @@ import { db } from '@/mocks/mockDb'
 import { devService } from '@/services/devService'
 import { DEFAULT_DEV_FLAGS, useDevFlags } from '@/stores/devFlagsStore'
 import { useSession } from '@/stores/sessionStore'
-import { ADMIN, OWNER } from '@/test/factories'
+import { flowService } from '@/services/flowService'
+import { ADMIN, ALI, OWNER } from '@/test/factories'
 import { fx } from '@/lib/ids'
 
 const VANTAGE_OWNER: Actor = { userId: fx('USR-2026-0045'), fullName: 'Ahmad Faiz Bin Zulkifli' }
 
 function renderAt(path: string) {
   // REQ: DEC-109 — the inner portal works on one project: the flow's.
-  useSession.getState().selectProject(flow(path.split('/').pop()!).projectId)
+  useSession.getState().selectProject(flow(path.split('?')[0].split('/').pop()!).projectId)
   const router = createMemoryRouter(routes, { initialEntries: [path] })
   render(<RouterProvider router={router} />)
   return router
@@ -64,7 +65,8 @@ describe('Flow Detail (DEC-18, DEC-19, DEC-50, DEC-51)', () => {
     fireEvent.change(screen.getByLabelText(/Reason for change/), { target: { value: 'Too many good users sent to review' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save new revision' }))
     await waitFor(() => expect(flow(fx('FLW-0001')).revision).toBe(3))
-    expect(await (await card('History')).findByText('W4-R3', { exact: false })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Version history' }))
+    expect(within(await screen.findByRole('listitem', { name: 'W4-R3' })).getByText('Current')).toBeTruthy() // DEC-118
   })
 
   it('Given Retries allowed, then its own card per phase (no Selfie on W4), each stepper within 1–5 (DEC-108, OQ-03)', async () => {
@@ -224,5 +226,151 @@ describe('Flow Detail › Integration: the flow\'s API keys and webhook (DEC-117
     useSession.getState().switchUser(ADMIN)
     renderAt(`/flows/${fx('FLW-0005')}`)
     expect(await (await card('API keys')).findByRole('button', { name: /Create key/ })).toBeTruthy()
+  })
+})
+
+describe('Flow Detail › Version history, view, restore (DEC-118)', () => {
+  const radio = async (check: string, preset: RegExp) => (await card(check)).getByRole('radio', { name: preset })
+
+  it('Given an Active flow, then Version history lists its revisions newest first, the newest marked Current with no View; the History card is gone', async () => {
+    renderAt(`/flows/${fx('FLW-0001')}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Version history' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect([...dialog.getByRole('list', { name: 'Versions' }).querySelectorAll(':scope > li')].map((li) => li.getAttribute('aria-label'))).toEqual(['W4-R2', 'W4-R1'])
+    const r2 = within(dialog.getByRole('listitem', { name: 'W4-R2' }))
+    expect(r2.getByText('Current')).toBeTruthy()
+    expect(r2.getByText('“Tighten face match and liveness after a fraud review”')).toBeTruthy()
+    expect(r2.queryByRole('button', { name: /View/ })).toBeNull()
+    expect(dialog.getByRole('button', { name: 'View W4-R1' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'History' })).toBeNull()
+  })
+
+  it('Given a Draft, then Version history is disabled with the reason (DEC-78)', async () => {
+    renderAt(`/flows/${fx('FLW-0003')}`)
+    expect((await screen.findByRole('button', { name: 'Version history' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('No versions yet: activating records W4-R1')).toBeTruthy()
+  })
+
+  it('Given View on W4-R1, then that revision read-only with a strip, in the URL; the save bar, Integration, Retire and Duplicate are hidden; Back to current returns', async () => {
+    const router = renderAt(`/flows/${fx('FLW-0001')}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Version history' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View W4-R1' }))
+    const strip = within(await screen.findByRole('region', { name: 'Viewing W4-R1' }))
+    expect(strip.getByText(/\(read-only\)/)).toBeTruthy()
+    expect(router.state.location.search).toBe('?revision=1')
+    expect((await radio('Face match', /Low/)).getAttribute('aria-checked')).toBe('true')
+    expect(((await radio('Face match', /High/)).closest('fieldset') as HTMLFieldSetElement).disabled).toBe(true)
+    expect(screen.queryByRole('region', { name: 'Save changes' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'API keys' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Duplicate' })).toBeNull()
+    fireEvent.click(strip.getByRole('button', { name: 'Back to current' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Viewing W4-R1' })).toBeNull())
+    expect((await radio('Face match', /Standard/)).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('region', { name: 'Save changes' })).toBeTruthy()
+  })
+
+  it('Given a link with ?revision=1, then view mode opens; an unknown number shows the current settings', async () => {
+    renderAt(`/flows/${fx('FLW-0001')}?revision=1`)
+    expect(await screen.findByRole('region', { name: 'Viewing W4-R1' })).toBeTruthy()
+    cleanup()
+    renderAt(`/flows/${fx('FLW-0001')}?revision=9`)
+    expect((await radio('Face match', /Standard/)).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('region', { name: /Viewing/ })).toBeNull()
+  })
+
+  it('Given Restore on W4-R1, then its settings and "Restored from W4-R1: " fill the form; Save creates W4-R3 (a new revision, DEC-51)', async () => {
+    renderAt(`/flows/${fx('FLW-0001')}?revision=1`)
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Viewing W4-R1' })).getByRole('button', { name: 'Restore this version…' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: /Viewing/ })).toBeNull())
+    expect((await radio('Liveness', /Low/)).getAttribute('aria-checked')).toBe('true')
+    const reason = screen.getByLabelText(/Reason for change/) as HTMLInputElement
+    expect(reason.value).toBe('Restored from W4-R1: ')
+    expect(flow(fx('FLW-0001')).revision).toBe(2) // nothing saved yet
+    fireEvent.change(reason, { target: { value: 'Restored from W4-R1: fraud review closed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save new revision' }))
+    await waitFor(() => expect(flow(fx('FLW-0001'))).toMatchObject({ revision: 3, settings: { checks: { LIVENESS: { threshold: { preset: 'LOW' } } } } }))
+  })
+
+  it('Given a revision with the current settings, then Restore is disabled with "Same as the current settings"', async () => {
+    const { flow: f, revisions } = await flowService.get(fx('FLW-0001'), OWNER)
+    await flowService.save(fx('FLW-0001'), { name: f.name, description: f.description, settings: revisions[0].settings }, 'Back to the R1 settings', OWNER)
+    renderAt(`/flows/${fx('FLW-0001')}?revision=1`)
+    const strip = within(await screen.findByRole('region', { name: 'Viewing W4-R1' }))
+    expect((strip.getByRole('button', { name: 'Restore this version…' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(strip.getByText('Same as the current settings')).toBeTruthy()
+  })
+
+  it('Given a Reviewer (Flows View only), then they can view a revision but not restore it', async () => {
+    useSession.getState().switchUser(ALI)
+    renderAt(`/flows/${fx('FLW-0001')}?revision=1`)
+    const strip = within(await screen.findByRole('region', { name: 'Viewing W4-R1' }))
+    expect(strip.queryByRole('button', { name: /Restore/ })).toBeNull()
+    expect(strip.getByRole('button', { name: 'Back to current' })).toBeTruthy()
+  })
+
+  it('Given unsaved edits, when View is chosen, then "Discard unsaved changes?" first; Cancel keeps the edits', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderAt(`/flows/${fx('FLW-0001')}`)
+    fireEvent.click(await radio('Face match', /High/))
+    fireEvent.click(screen.getByRole('button', { name: 'Version history' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View W4-R1' }))
+    expect(confirm).toHaveBeenCalledWith('Discard unsaved changes?')
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' })[0])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('region', { name: /Viewing/ })).toBeNull()
+    expect((await radio('Face match', /High/)).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('Given edits, then the save bar counts them and Review lists each from → to', async () => {
+    renderAt(`/flows/${fx('FLW-0001')}`)
+    fireEvent.click(await radio('Face match', /High/))
+    fireEvent.click(within(screen.getByRole('region', { name: 'Save changes' })).getByRole('button', { name: 'Review' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Changes to save' }))
+    expect(dialog.getByText(/^Face match threshold: Standard \(reject < \d+, approve ≥ \d+\) → High \(reject < 90, approve ≥ 97\)$/)).toBeTruthy()
+    expect(screen.getByText(/^1 change ·/)).toBeTruthy()
+  })
+})
+
+describe('Flow Detail › defaults (DEC-118)', () => {
+  it('Given the threshold cards, then Standard reads "Standard · default"', async () => {
+    renderAt(`/flows/${fx('FLW-0001')}`)
+    expect((await card('Face match')).getByRole('radio', { name: /Standard · default/ })).toBeTruthy()
+  })
+
+  it('Given cooldowns off their defaults, then "Changed from default"; ⋯ → Reset to default puts 0 back in the form only', async () => {
+    renderAt(`/flows/${fx('FLW-0002')}`) // 120 / 30
+    const c = await card('Cooldown')
+    expect(c.getByText('Changed from default')).toBeTruthy()
+    expect(c.getAllByText(/Default: 0\./)).toHaveLength(2)
+    fireEvent.click(c.getByRole('button', { name: 'Cooldown actions' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Reset to default/ }))
+    expect((c.getByLabelText('Cooldown after Rejected (min)') as HTMLInputElement).value).toBe('0')
+    expect((c.getByLabelText('Cooldown after Unsuccessful (min)') as HTMLInputElement).value).toBe('0')
+    expect(c.queryByText('Changed from default')).toBeNull()
+    expect(flow(fx('FLW-0002')).settings.cooldownMin).toBe(120) // saved only with Save
+  })
+
+  it('Given retries on their defaults, then no "Changed from default"; after a change it shows, with "Default: 3" on each phase', async () => {
+    renderAt(`/flows/${fx('FLW-0001')}`)
+    const r = await card('Retries allowed')
+    expect(r.queryByText('Changed from default')).toBeNull()
+    expect(r.getAllByText('Default: 3')).toHaveLength(2) // W4: Document and Liveness
+    fireEvent.click(r.getByRole('button', { name: 'Fewer Liveness retries' }))
+    expect(r.getByText('Changed from default')).toBeTruthy()
+  })
+
+  it('Given a W5 flow with its own risk minimums, then "Changed from default" and Default: 50 on each; a Reviewer sees no reset menu', async () => {
+    renderAt(`/flows/${fx('FLW-0014')}`)
+    const risk = await card('Risk Assessment')
+    expect(risk.getByText('Changed from default')).toBeTruthy()
+    expect(risk.getAllByText('Default: 50')).toHaveLength(4)
+    expect(risk.getByRole('button', { name: 'Risk Assessment actions' })).toBeTruthy()
+    cleanup()
+    useSession.getState().switchUser(ALI)
+    renderAt(`/flows/${fx('FLW-0014')}`)
+    const read = await card('Risk Assessment')
+    expect(read.getByText('Changed from default')).toBeTruthy()
+    expect(read.queryByRole('button', { name: 'Risk Assessment actions' })).toBeNull()
   })
 })

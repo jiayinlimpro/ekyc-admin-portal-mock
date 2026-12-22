@@ -4,7 +4,8 @@
 //   GET  /flows/{id}                   get        → 200 FlowDetail
 //   POST /projects/{id}/flows          create     → 201 Flow | 422 VALIDATION (version not selectable)
 //   POST /flows/{id}/duplicate         duplicate  → 201 Flow
-//   PUT  /flows/{id}                   save       → 200 Flow | 422 VALIDATION (RuleError[] in details)
+//   PUT  /flows/{id}                   save       → 200 Flow | 422 VALIDATION (RuleError[] in details); a restore
+//                                                   (DEC-118) is this same call with the revision's settings
 //   POST /flows/{id}/activate          activate   → 200 Flow | 422 VALIDATION
 //   POST /flows/{id}/retire            retire     → 200 Flow | 422 VALIDATION
 import { canInProject, isInternal } from '@/domain/access'
@@ -22,7 +23,7 @@ import { newId } from '@/lib/ids'
 
 export interface FlowDetail {
   flow: Flow
-  revisions: FlowRevision[] // oldest first; "History" and each case's "Rules applied" (DEC-51, DEC-52)
+  revisions: FlowRevision[] // oldest first; Version history, view and restore (DEC-118) and each case's "Rules applied" (DEC-51, DEC-52)
   entry: RegistryEntry // the flow's workflow version: decides which settings apply (DEC-50)
   inFlightCases: number // PROCESSING + PENDING_REVIEW: a Retiring flow finishes these only
 }
@@ -152,8 +153,10 @@ export const mockFlowService: FlowService = {
     const levelChanged = (['checks', 'retries', 'risk'] as const).some((k) => JSON.stringify(flow.settings[k]) !== JSON.stringify(next.settings[k]))
     if (levelChanged) requireInProject(actor, 'changeVerificationLevel', project, 'change the verification level and retries')
     const canSetAdvanced = canInProject(accountOf(actor), 'setAdvancedThresholds', project)
+    // REQ: DEC-118 — a restore is an ordinary save: Advanced numbers one of this flow's revisions holds may come back.
+    const earlier = db.state().flowRevisions.filter((r) => r.flowId === flowId).map((r) => r.settings)
     const at = now()
-    const r = saveFlow(flow, next, { entry: entryOf(flow.workflowVersion)!, canSetAdvanced, reason }, at, by(actor))
+    const r = saveFlow(flow, next, { entry: entryOf(flow.workflowVersion)!, canSetAdvanced, reason, earlier }, at, by(actor))
     if ('errors' in r) throw validation(r.errors)
     const revision: FlowRevision | undefined =
       flow.status === 'ACTIVE' ? { revisionId: newId('rev'), flowId, revision: r.flow.revision, savedAt: at.toISOString(), savedBy: by(actor), reason: reason.trim(), settings: structuredClone(r.flow.settings), changes: r.changes } : undefined

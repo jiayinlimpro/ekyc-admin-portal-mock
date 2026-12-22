@@ -65,6 +65,7 @@ UAT scenarios: `docs/SCENARIOS.md`.
   (information only); every open writes a SENSITIVE_PII_VIEW audit entry.
 - Every mutation writes an audit entry (DEC-42 event names).
 - Config lives on each flow; saving an active flow needs a reason and creates a revision; applies to new sessions only.
+  Restoring an earlier revision (DEC-118) is an ordinary save: the next revision number, never a reused one.
 - Two layers (DEC-109): everyone lands on the outer **Merchants** page (rows = merchants, cards = projects: Go to project,
   ⚙ Project Settings; row ⚙ Merchant settings = General, Users, Roles, Billing, Audit log). Outer platform modules:
   Platform Users (tabs Users, Roles; the super admin read-only), Workflow Registry. The inner portal is always ONE project (`Merchant ▾ / Project ▾` in the
@@ -95,8 +96,9 @@ docs/           DECISIONS.md, OPEN_QUESTIONS.md, SCENARIOS.md
 ## Build status
 - **Projects & Flows restructure done** (DEC-85 screens): Overview, System Intelligence, Billing (every role, scoped),
   Verifications List + Detail, Project Settings (General with rename / archive, Review operations),
-  Members, Roles (project sidebar), Flows List, Flow Detail (presets, band bar, retries, Advanced thresholds, history,
-  Integration: the flow's API keys and webhook, DEC-117), Audit Log.
+  Members, Roles (project sidebar), Flows List, Flow Detail (presets, band bar, retries, Advanced thresholds, Version history with
+  read-only view and restore, platform defaults with Reset to default (DEC-118), Integration: the flow's API keys and
+  webhook, DEC-117), Audit Log.
   Outer layer (DEC-109): Merchants page, Merchant settings (General, Users, Roles, Billing, Audit log), Platform Users
   (Users + Roles; the super admin read-only), Workflow Registry. Inner header: `Merchant ▾ / Project ▾` + roles in the project.
   Mock Login.
@@ -122,7 +124,7 @@ docs/           DECISIONS.md, OPEN_QUESTIONS.md, SCENARIOS.md
 - List filters live in the URL (see `src/pages/verifications/listQuery.ts`); apply on Search, not per keystroke.
   Forms with custom validation use `noValidate` so our message shows instead of the browser tooltip.
 - Shared UI: `components/common/` (StatusBadge, RiskBadge, NativeSelect, ToggleChips, Pagination, States, Switch,
-  OpenQuestionTag). Charts: `components/charts/` — follow the dataviz rules: status colours only for statuses, in
+  OpenQuestionTag, DisabledReason: a disabled control with its reason as a tooltip, DEC-78). Charts: `components/charts/` — follow the dataviz rules: status colours only for statuses, in
   `STATUS_STACK` order (validated for colour-blindness), every chart has a table view.
 - Screens are lazy-loaded (`src/app/routes.tsx`); tests must `await screen.findBy…` the first element.
 - Status/role labels: `src/lib/labels.ts`. Dates: `formatMyt()` in `src/lib/format.ts`. Toasts: `sonner` (bottom-right).
