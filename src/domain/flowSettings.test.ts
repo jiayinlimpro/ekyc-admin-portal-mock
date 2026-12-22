@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advancedErrors, createFlow, defaultsFor, differsFromDefault, diffFlow, newFlowSettings, resetToDefault, restoreBlocked, restoredSettings, saveFlow, validateFlow } from './flowSettings'
+import { advancedErrors, createFlow, defaultsFor, diffFlow, newFlowSettings, resetAllBlocked, resetAllToDefault, restoreBlocked, restoredSettings, saveFlow, validateFlow } from './flowSettings'
 import type { Flow, FlowSettings, RegistryEntry, RiskScores } from './types'
 import { fx } from '@/lib/ids'
 
@@ -165,34 +165,50 @@ describe('version history: restore a revision (DEC-118)', () => {
   })
 })
 
-describe('defaults and Reset to default (DEC-118)', () => {
+describe('defaults and Reset all to default (DEC-118)', () => {
   const W5 = { ...W4, code: 'W5', riskMinimumsPerFlow: true }
+  const W4fixed = { ...W4, riskMinimumsPerFlow: false }
 
   it('Given the defaults, then they are what a new flow starts with: Standard, 3 retries, cooldowns 0, risk minimums 50', () => {
     expect(defaultsFor(W4)).toEqual(newFlowSettings(W4))
   })
 
-  it('Given a card off its defaults, then "Changed from default"; Reset to default puts back only that card', () => {
-    const s = { ...complete(newFlowSettings(W4)), retries: { DOCUMENT: 5, SELFIE: 3, LIVENESS: 1 }, cooldownMin: 60 }
-    expect(differsFromDefault('retries', s, W4)).toBe(true)
-    expect(differsFromDefault('cooldown', s, W4)).toBe(true)
-    const reset = resetToDefault('retries', s, W4)
+  it('Given a flow off its defaults, when Reset all to default, then thresholds Standard, retries 3, cooldowns 0; accepted documents untouched', () => {
+    const s: FlowSettings = {
+      ...complete(newFlowSettings(W4)),
+      checks: { FACE_MATCH: { threshold: { preset: 'ADVANCED', autoReject: 82, autoPass: 93 } }, LIVENESS: { threshold: { preset: 'HIGH' } } },
+      retries: { DOCUMENT: 5, SELFIE: 3, LIVENESS: 1 },
+      cooldownMin: 60,
+      unsuccessfulCooldownMin: 15,
+      acceptedDocuments: ['PASSPORT'],
+    }
+    const reset = resetAllToDefault(s, W4fixed)
+    expect(reset.checks).toEqual({ FACE_MATCH: { threshold: { preset: 'STANDARD' } }, LIVENESS: { threshold: { preset: 'STANDARD' } } })
     expect(reset.retries).toEqual({ DOCUMENT: 3, SELFIE: 3, LIVENESS: 3 })
-    expect(reset.cooldownMin).toBe(60) // the other card keeps its value
-    expect(resetToDefault('cooldown', s, W4)).toMatchObject({ cooldownMin: 0, unsuccessfulCooldownMin: 0 })
+    expect(reset).toMatchObject({ cooldownMin: 0, unsuccessfulCooldownMin: 0, acceptedDocuments: ['PASSPORT'] })
+    expect(s.cooldownMin).toBe(60) // a new object: the form state is not mutated
+    expect(resetAllBlocked(s, W4fixed)).toBeUndefined()
+    expect(resetAllBlocked(reset, W4fixed)).toBe('Already at the defaults')
   })
 
-  it('Given W4 (no selfie step), then Selfie retries neither count as changed nor get reset (DEC-108)', () => {
+  it('Given W4 (no selfie step), then Selfie retries are neither reset nor block the button (DEC-108)', () => {
     const s = { ...complete(newFlowSettings(W4)), retries: { DOCUMENT: 3, SELFIE: 2, LIVENESS: 3 } }
-    expect(differsFromDefault('retries', s, W4)).toBe(false)
-    expect(resetToDefault('retries', s, W4).retries.SELFIE).toBe(2)
-    expect(differsFromDefault('retries', s, W1)).toBe(true)
+    expect(resetAllToDefault(s, W4fixed).retries.SELFIE).toBe(2)
+    expect(resetAllBlocked(s, W4fixed)).toBe('Already at the defaults')
+    expect(resetAllBlocked(s, W1)).toBeUndefined()
   })
 
-  it('Given risk minimums, then only W5 (set per flow) has a default to reset; W4 is fixed (DEC-107)', () => {
+  it('Given risk minimums, then only W5 (set per flow) is reset; W4 keeps its fixed minimums (DEC-107)', () => {
     const s = { ...complete(newFlowSettings(W4)), risk: { enabled: true, minimums: { EXIF: 40, NOISE: 60, EMAIL_VALIDITY: 50, OSINT: 30 } } }
-    expect(differsFromDefault('risk', s, W5)).toBe(true)
-    expect(differsFromDefault('risk', s, { ...W4, riskMinimumsPerFlow: false })).toBe(false)
-    expect(resetToDefault('risk', s, W5).risk!.minimums).toEqual({ EXIF: 50, NOISE: 50, EMAIL_VALIDITY: 50, OSINT: 50 })
+    expect(resetAllToDefault(s, W5).risk!.minimums).toEqual({ EXIF: 50, NOISE: 50, EMAIL_VALIDITY: 50, OSINT: 50 })
+    expect(resetAllToDefault(s, W4fixed).risk).toEqual(s.risk)
+    expect(resetAllBlocked(s, W4fixed)).toBe('Already at the defaults')
+  })
+
+  it('Given a check the version does not let the flow set, then its threshold is left as it is (DEC-115)', () => {
+    const s = { ...complete(newFlowSettings(W4)), checks: { FACE_MATCH: { threshold: { preset: 'HIGH' as const } }, LIVENESS: { threshold: { preset: 'LOW' as const } } } }
+    const reset = resetAllToDefault(s, { ...W4fixed, configurableChecks: ['FACE_MATCH'] })
+    expect(reset.checks.FACE_MATCH.threshold.preset).toBe('STANDARD')
+    expect(reset.checks.LIVENESS.threshold.preset).toBe('LOW')
   })
 })

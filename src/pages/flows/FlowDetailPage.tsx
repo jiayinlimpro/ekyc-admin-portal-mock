@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useParams, useSearchParams } from 'react-router'
-import { AlertTriangle, ArrowLeft, History } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, History, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAccess } from '@/app/access'
 import { FormField } from '@/components/common/FormField'
@@ -12,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { canInProject } from '@/domain/access'
 import { revisionLabel } from '@/domain/flowRules'
-import { defaultsFor, differsFromDefault, diffFlow, MIN_REASON_LENGTH, resetToDefault, restoreBlocked, restoredSettings, type DefaultCard } from '@/domain/flowSettings'
+import { defaultsFor, diffFlow, MIN_REASON_LENGTH, resetAllBlocked, resetAllToDefault, restoreBlocked, restoredSettings } from '@/domain/flowSettings'
 import { hasRisk } from '@/domain/registryRules'
 import { RISK_CATEGORIES, RISK_CATEGORY_LABELS, type DocumentType, type Flow, type FlowRevision, type FlowSettings } from '@/domain/types'
 import { errorMessage, useLoad } from '@/hooks/useLoad'
@@ -26,7 +27,6 @@ import { RetriesCard } from './RetriesCard'
 import { ThresholdCard } from './ThresholdCard'
 import { Card } from '../projects/settingsUi'
 import { FlowIntegration } from './FlowIntegration'
-import { ChangedFromDefault } from './DefaultControls'
 import { defaultHint, labelOf } from './flowLabels'
 import { ReviewChangesDialog, VersionHistoryDialog, ViewingStrip } from './FlowVersions'
 
@@ -52,12 +52,14 @@ function Editor({
   viewing,
   restoreFrom,
   onDirtyChange,
+  headerSlot,
 }: {
   detail: FlowDetail
   onSaved: () => void
   viewing?: FlowRevision // REQ: DEC-118 — view mode: this revision, read-only
   restoreFrom?: FlowRevision // REQ: DEC-118 — Restore: this revision's settings start in the form
   onDirtyChange: (dirty: boolean) => void
+  headerSlot: HTMLElement | null // REQ: DEC-118 — Reset all to default sits in the header, beside Version history
 }) {
   const actor = useSession((s) => s.actor)
   const { flow, entry } = detail
@@ -75,9 +77,18 @@ function Editor({
   const dirty = changes.length > 0
   const nextRevision = flow.status === 'ACTIVE' ? `${flow.workflowVersion}-R${flow.revision + 1}` : undefined
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
-  // REQ: DEC-118 — the defaults: "Changed from default" and ⋯ → Reset to default, with the permission that edits the card.
+  // REQ: DEC-118 — the defaults: "Default: n" beside each field; Reset all to default fills the form (saved as usual).
   const defaults = defaultsFor(entry)
-  const resetter = (card: DefaultCard, allowed: boolean) => (allowed ? () => setDraft({ ...draft, settings: resetToDefault(card, draft.settings, entry) }) : undefined)
+  // Only for users who may change every setting it resets (like Restore); never in view mode or on Retiring / Inactive.
+  const canResetAll = editable && canChangeLevel
+  const resetBlocked = resetAllBlocked(s, entry)
+  const resetAll = () => {
+    setDraft({ ...draft, settings: resetAllToDefault(draft.settings, entry) })
+    if (flow.status === 'ACTIVE' && reason.trim() === '') setReason('Reset to defaults: ')
+    toast.success('Default settings are in the form', {
+      description: flow.status === 'ACTIVE' ? 'Nothing is saved yet: give a reason and save to apply them as a new revision.' : 'Nothing is saved yet: save the draft to keep them.',
+    })
+  }
 
   const save = async () => {
     setBusy(true)
@@ -130,12 +141,10 @@ function Editor({
         onChange={(retries) => set({ retries })}
         disabled={!editable || !canChangeLevel}
         errors={errors}
-        changedFromDefault={differsFromDefault('retries', s, entry)}
-        onReset={resetter('retries', editable && canChangeLevel)}
       />
 
       {/* REQ: DEC-26 / DEC-112 / DEC-113 — the case's status picks the cooldown, whichever phase ended it. */}
-      <Card title="Cooldown" aside={<ChangedFromDefault card="Cooldown" changed={differsFromDefault('cooldown', s, entry)} onReset={resetter('cooldown', editable)} />}>
+      <Card title="Cooldown">
         <fieldset disabled={!editable} className="grid gap-4 sm:grid-cols-2">
           <legend className="sr-only">Cooldown</legend>
           <FormField id="fl-cooldown" label="Cooldown after Rejected (min)" hint={`How long the same Reference ID waits before a new session after a rejection, by the engine or a reviewer. 0 = no wait. ${defaultHint(defaults.cooldownMin)}.`} error={errors.cooldownMin}>
@@ -175,12 +184,7 @@ function Editor({
       {hasRisk(entry) && s.risk && (
         <Card
           title="Risk Assessment"
-          aside={
-            <span className="flex items-center gap-2">
-              <ChangedFromDefault card="Risk Assessment" changed={differsFromDefault('risk', s, entry)} onReset={resetter('risk', editable && canChangeLevel && !!entry.riskMinimumsPerFlow)} />
-              <OpenQuestionTag id="OQ-34" />
-            </span>
-          }
+          aside={<OpenQuestionTag id="OQ-34" />}
         >
           <p className="mb-3 text-sm text-muted-foreground">
             {entry.riskMinimumsPerFlow ? 'One minimum per category.' : `Fixed by the platform for ${entry.code}.`} A category below its minimum makes the risk result High risk: a case that
@@ -237,6 +241,22 @@ function Editor({
         </div>
       )}
       <ReviewChangesDialog changes={changes} open={reviewing} onOpenChange={setReviewing} />
+      {canResetAll &&
+        headerSlot &&
+        createPortal(
+          resetBlocked ? (
+            <DisabledReason reason={resetBlocked}>
+              <Button size="sm" variant="outline" disabled>
+                <RotateCcw aria-hidden /> Reset all to default
+              </Button>
+            </DisabledReason>
+          ) : (
+            <Button size="sm" variant="outline" onClick={resetAll}>
+              <RotateCcw aria-hidden /> Reset all to default
+            </Button>
+          ),
+          headerSlot,
+        )}
     </div>
   )
 }
@@ -257,6 +277,7 @@ export function FlowDetailPage() {
   const [sp, setSp] = useSearchParams()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [restoreFrom, setRestoreFrom] = useState<FlowRevision>()
+  const [resetSlot, setResetSlot] = useState<HTMLSpanElement | null>(null)
   const dirty = useRef(false)
   const onDirtyChange = useCallback((v: boolean) => {
     dirty.current = v
@@ -343,6 +364,8 @@ export function FlowDetailPage() {
               <History aria-hidden /> Version history
             </Button>
           )}
+          {/* REQ: DEC-118 — Reset all to default, rendered by the editor (it works on the form). */}
+          <span ref={setResetSlot} className="contents" />
           {/* REQ: DEC-118 — these act on the live flow, not on a revision: hidden in view mode. */}
           {!viewing && may('activateFlows') && f.status !== 'ACTIVE' && (
             <Button size="sm" onClick={() => void act(() => flowService.activate(f.flowId, actor), `${f.name} activated`)}>
@@ -372,6 +395,7 @@ export function FlowDetailPage() {
         viewing={viewing}
         restoreFrom={viewing ? undefined : restoreFrom}
         onDirtyChange={onDirtyChange}
+        headerSlot={resetSlot}
         onSaved={() => {
           setRestoreFrom(undefined)
           detail.reload()

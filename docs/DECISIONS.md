@@ -478,21 +478,25 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
       restore may do this. Typing new numbers still needs Calibrate (DEC-19).
   - **Default** = the values a new flow starts with: Standard presets (OQ-02), 3 retries per phase (OQ-03), both cooldowns
     0 (DEC-26), the W5 risk minimums (OQ-34). Platform values only: no merchant or project defaults.
-    - Threshold cards: the Standard button reads **"Standard · default"**; choosing it is the reset.
-    - Retries, Cooldown and (W5) Risk Assessment cards: each field shows "Default: n". When a card differs from the
-      defaults, its header shows "Changed from default" and **⋯ → Reset to default**, which fills the form (saved as
-      usual). The menu needs the permission that edits that card; without it the label still shows. Selfie retries count
-      on W1 only.
-    - Never reset: name, description, accepted documents (no default), W4 risk minimums (fixed), Integration. No "Reset
-      all".
+    - Threshold cards: the Standard button reads **"Standard · default"**.
+    - Retries, Cooldown and (W5) Risk Assessment cards: each field shows "Default: n" in grey. No per-card label or
+      reset (**changed 2026-12-22:** "Changed from default" and the per-card ⋯ → Reset to default are removed).
+    - **Reset all to default** (**changed 2026-12-22**, was "No Reset all"): a header button beside Version history. It
+      puts every setting that has a default into the form: the thresholds the version lets the flow set → Standard (also a
+      platform-set Advanced), the retries of the version's phases (Selfie on W1 only, DEC-108), both cooldowns, and the
+      W5 risk minimums. Nothing is saved until **Save**, like Restore: on an Active flow the reason starts as "Reset to
+      defaults: " and the save creates the next revision; the Review dialog lists every field it changed. Shown only to
+      users with Flows Edit **and** "Change verification level and retries", on a Draft or Active flow, never in view
+      mode; disabled with the tooltip "Already at the defaults" when nothing would change (DEC-78).
+    - Never reset: name, description, accepted documents (no default), W4 risk minimums (fixed), Integration.
   - **Save bar:** "N changes · Review" lists every change (from → to) before saving, for every save.
-  - Built 2026-12-22: `src/pages/flows/FlowVersions.tsx`, `DefaultControls.tsx`; rules in `src/domain/flowSettings.ts`
-    (`restoredSettings`, `restoreBlocked`, `differsFromDefault`, `resetToDefault`); the save accepts Advanced numbers that
-    one of the flow's revisions holds (`advancedErrors`, `earlier`).
+  - Built 2026-12-22: `src/pages/flows/FlowVersions.tsx`; rules in `src/domain/flowSettings.ts` (`restoredSettings`,
+    `restoreBlocked`, `resetAllToDefault`, `resetAllBlocked`); the save accepts Advanced numbers that one of the flow's
+    revisions holds (`advancedErrors`, `earlier`).
   - Industry: Persona, Shopify Flow, Okta Workflows, Nintex and Amazon Connect open an older version read-only in the same
     editor and restore it as a new draft / version (LaunchDarkly: restoring v3 on v5 creates v6; Auth0: Revert creates a new
-    copy). Per-setting reset to default: VS Code (reset from the setting's menu, changed settings marked), Cloudflare WAF
-    (reset one rule), Auth0 brute-force protection (Default or Custom).
+    copy). Reset all to default follows the same safe pattern as Restore: the defaults go into the form and apply only
+    after Review and Save with a reason, never at once.
 
 ## Workflow Registry
 - **DEC-56** **(changed again 2026-10-27)** Statuses [FRS][PO 2026-10-20][PO 2026-10-27]:

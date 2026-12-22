@@ -7,7 +7,6 @@ import { RETRY_LIMITS } from '@/domain/openQuestions'
 import { retryPhasesFor } from '@/domain/flowSettings'
 import { RETRY_PHASE_LABELS, type FlowSettings, type RegistryEntry, type RetryPhase } from '@/domain/types'
 import { Card } from '../projects/settingsUi'
-import { ChangedFromDefault } from './DefaultControls'
 import { defaultHint } from './flowLabels'
 
 const LAST_DECIDES = 'Used up: the last result decides (Pending Review or Rejected).'
@@ -28,28 +27,19 @@ export function RetriesCard({
   onChange,
   disabled,
   errors,
-  changedFromDefault = false,
-  onReset,
 }: {
   entry: Pick<RegistryEntry, 'phases' | 'faceMatchMethod'>
   value: FlowSettings['retries']
   onChange: (v: FlowSettings['retries']) => void
   disabled: boolean
   errors: Record<string, string>
-  changedFromDefault?: boolean
-  onReset?: () => void // REQ: DEC-118 — only for users who may edit the card
 }) {
   const v1 = entry.faceMatchMethod === 'ID_VS_SELFIE'
   const phases = retryPhasesFor(entry)
   return (
     <Card
       title="Retries allowed"
-      aside={
-        <span className="flex items-center gap-2">
-          <ChangedFromDefault card="Retries allowed" changed={changedFromDefault} onReset={onReset} />
-          <OpenQuestionTag id="OQ-03" />
-        </span>
-      }
+      aside={<OpenQuestionTag id="OQ-03" />}
     >
       <p className="mb-3 text-sm text-muted-foreground">
         Per phase: retries after the first submission. Every submitted attempt that fails in that phase uses one; retaking a photo before submitting is free.

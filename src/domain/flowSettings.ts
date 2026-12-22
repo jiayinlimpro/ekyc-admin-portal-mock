@@ -208,30 +208,33 @@ export function restoreBlocked(current: FlowSettings, revision: Pick<FlowRevisio
   return diffFlow(at(current), at(restoredSettings(revision, entry))).length === 0 ? 'Same as the current settings' : undefined
 }
 
-/** The cards with a platform default and a "Reset to default" (DEC-118). Thresholds reset by choosing Standard. */
-export type DefaultCard = 'retries' | 'cooldown' | 'risk'
-
 /** REQ: DEC-118 — the defaults are the values a new flow starts with (newFlowSettings): platform values only. */
 export function defaultsFor(entry: Pick<RegistryEntry, 'phases'>): FlowSettings {
   return newFlowSettings(entry)
 }
 
+type ResetEntry = Pick<RegistryEntry, 'phases' | 'configurableChecks'> & Partial<Pick<RegistryEntry, 'riskMinimumsPerFlow'>>
+
 /**
- * REQ: DEC-118 — the card differs from the defaults (header "Changed from default"). Only the fields the version shows:
- * Selfie retries on W1 only; risk minimums only where the flow sets them (W5).
+ * REQ: DEC-118 — Reset all to default, in the form only (saved as usual, with a reason on an Active flow): the thresholds
+ * the version lets the flow set → Standard (also a platform-set Advanced), the retries of the version's phases (Selfie on
+ * W1 only, DEC-108), both cooldowns, and the risk minimums where the flow sets them (W5). Never the name, description,
+ * accepted documents (no default), W4's fixed risk minimums or the integration.
  */
-export function differsFromDefault(card: DefaultCard, s: FlowSettings, entry: Pick<RegistryEntry, 'phases'> & Partial<Pick<RegistryEntry, 'riskMinimumsPerFlow'>>): boolean {
+export function resetAllToDefault(s: FlowSettings, entry: ResetEntry): FlowSettings {
   const d = defaultsFor(entry)
-  if (card === 'retries') return retryPhasesFor(entry).some((p) => s.retries[p] !== d.retries[p])
-  if (card === 'cooldown') return s.cooldownMin !== d.cooldownMin || s.unsuccessfulCooldownMin !== d.unsuccessfulCooldownMin
-  if (!entry.riskMinimumsPerFlow || !s.risk || !d.risk) return false
-  return RISK_CATEGORIES.some((c) => s.risk!.minimums[c] !== d.risk!.minimums[c])
+  return {
+    ...s,
+    checks: { ...s.checks, ...(Object.fromEntries(entry.configurableChecks.map((c) => [c, structuredClone(d.checks[c])])) as Partial<FlowSettings['checks']>) },
+    retries: { ...s.retries, ...Object.fromEntries(retryPhasesFor(entry).map((p) => [p, d.retries[p]])) },
+    cooldownMin: d.cooldownMin,
+    unsuccessfulCooldownMin: d.unsuccessfulCooldownMin,
+    risk: entry.riskMinimumsPerFlow && d.risk ? { enabled: true, minimums: { ...d.risk.minimums } } : s.risk,
+  }
 }
 
-/** REQ: DEC-118 — one card back to its defaults, in the form only (saved as usual). Other cards are untouched. */
-export function resetToDefault(card: DefaultCard, s: FlowSettings, entry: Pick<RegistryEntry, 'phases'>): FlowSettings {
-  const d = defaultsFor(entry)
-  if (card === 'retries') return { ...s, retries: { ...s.retries, ...Object.fromEntries(retryPhasesFor(entry).map((p) => [p, d.retries[p]])) } }
-  if (card === 'cooldown') return { ...s, cooldownMin: d.cooldownMin, unsuccessfulCooldownMin: d.unsuccessfulCooldownMin }
-  return d.risk ? { ...s, risk: { enabled: true, minimums: { ...d.risk.minimums } } } : s
+/** REQ: DEC-118 / DEC-78 — why Reset all to default is disabled now: nothing it resets differs from the defaults. */
+export function resetAllBlocked(s: FlowSettings, entry: ResetEntry): string | undefined {
+  const at = (settings: FlowSettings) => ({ name: '', description: '', settings })
+  return diffFlow(at(s), at(resetAllToDefault(s, entry))).length === 0 ? 'Already at the defaults' : undefined
 }

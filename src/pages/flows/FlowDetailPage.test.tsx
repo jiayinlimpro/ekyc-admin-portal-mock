@@ -10,6 +10,7 @@ import { devService } from '@/services/devService'
 import { DEFAULT_DEV_FLAGS, useDevFlags } from '@/stores/devFlagsStore'
 import { useSession } from '@/stores/sessionStore'
 import { flowService } from '@/services/flowService'
+import { resetAllToDefault } from '@/domain/flowSettings'
 import { ADMIN, ALI, OWNER } from '@/test/factories'
 import { fx } from '@/lib/ids'
 
@@ -332,45 +333,54 @@ describe('Flow Detail › Version history, view, restore (DEC-118)', () => {
   })
 })
 
-describe('Flow Detail › defaults (DEC-118)', () => {
-  it('Given the threshold cards, then Standard reads "Standard · default"', async () => {
-    renderAt(`/flows/${fx('FLW-0001')}`)
+describe('Flow Detail › defaults and Reset all to default (DEC-118)', () => {
+  const resetAll = () => screen.findByRole('button', { name: 'Reset all to default' }) as Promise<HTMLButtonElement>
+
+  it('Given the cards, then "Standard · default" and grey "Default: n" hints, with no "Changed from default" label or ⋯ menu', async () => {
+    renderAt(`/flows/${fx('FLW-0002')}`) // cooldowns 120 / 30
     expect((await card('Face match')).getByRole('radio', { name: /Standard · default/ })).toBeTruthy()
+    expect((await card('Retries allowed')).getAllByText('Default: 3')).toHaveLength(2) // W4: Document and Liveness
+    expect((await card('Cooldown')).getAllByText(/Default: 0\./)).toHaveLength(2)
+    expect(screen.queryByText('Changed from default')).toBeNull()
+    expect(screen.queryByRole('button', { name: /actions$/ })).toBeNull()
   })
 
-  it('Given cooldowns off their defaults, then "Changed from default"; ⋯ → Reset to default puts 0 back in the form only', async () => {
-    renderAt(`/flows/${fx('FLW-0002')}`) // 120 / 30
+  it('Given a flow off its defaults, when Reset all to default, then the defaults and "Reset to defaults: " fill the form; nothing is saved until Save', async () => {
+    renderAt(`/flows/${fx('FLW-0002')}`)
+    fireEvent.click(await resetAll())
     const c = await card('Cooldown')
-    expect(c.getByText('Changed from default')).toBeTruthy()
-    expect(c.getAllByText(/Default: 0\./)).toHaveLength(2)
-    fireEvent.click(c.getByRole('button', { name: 'Cooldown actions' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Reset to default/ }))
     expect((c.getByLabelText('Cooldown after Rejected (min)') as HTMLInputElement).value).toBe('0')
     expect((c.getByLabelText('Cooldown after Unsuccessful (min)') as HTMLInputElement).value).toBe('0')
-    expect(c.queryByText('Changed from default')).toBeNull()
+    expect((screen.getByLabelText(/Reason for change/) as HTMLInputElement).value).toBe('Reset to defaults: ')
     expect(flow(fx('FLW-0002')).settings.cooldownMin).toBe(120) // saved only with Save
+    expect((await resetAll()).disabled).toBe(true)
+    expect(screen.getByText('Already at the defaults')).toBeTruthy()
   })
 
-  it('Given retries on their defaults, then no "Changed from default"; after a change it shows, with "Default: 3" on each phase', async () => {
-    renderAt(`/flows/${fx('FLW-0001')}`)
-    const r = await card('Retries allowed')
-    expect(r.queryByText('Changed from default')).toBeNull()
-    expect(r.getAllByText('Default: 3')).toHaveLength(2) // W4: Document and Liveness
-    fireEvent.click(r.getByRole('button', { name: 'Fewer Liveness retries' }))
-    expect(r.getByText('Changed from default')).toBeTruthy()
-  })
-
-  it('Given a W5 flow with its own risk minimums, then "Changed from default" and Default: 50 on each; a Reviewer sees no reset menu', async () => {
+  it('Given a W5 flow with its own risk minimums, then Reset all puts 50 back in each category', async () => {
     renderAt(`/flows/${fx('FLW-0014')}`)
     const risk = await card('Risk Assessment')
-    expect(risk.getByText('Changed from default')).toBeTruthy()
     expect(risk.getAllByText('Default: 50')).toHaveLength(4)
-    expect(risk.getByRole('button', { name: 'Risk Assessment actions' })).toBeTruthy()
-    cleanup()
+    fireEvent.click(await resetAll())
+    for (const c of ['EXIF Score', 'Noise Score', 'Email Validity Score', 'OSINT Score']) expect((risk.getByLabelText(`${c} minimum`) as HTMLInputElement).value).toBe('50')
+  })
+
+  it('Given a flow already at its defaults, then Reset all is disabled with "Already at the defaults"', async () => {
+    const { flow: f, entry } = await flowService.get(fx('FLW-0002'), OWNER)
+    await flowService.save(fx('FLW-0002'), { name: f.name, description: f.description, settings: resetAllToDefault(f.settings, entry) }, 'Back to the defaults', OWNER)
+    renderAt(`/flows/${fx('FLW-0002')}`)
+    expect((await resetAll()).disabled).toBe(true)
+  })
+
+  it('Given a Reviewer (Flows View only) or view mode, then no Reset all to default', async () => {
     useSession.getState().switchUser(ALI)
-    renderAt(`/flows/${fx('FLW-0014')}`)
-    const read = await card('Risk Assessment')
-    expect(read.getByText('Changed from default')).toBeTruthy()
-    expect(read.queryByRole('button', { name: 'Risk Assessment actions' })).toBeNull()
+    renderAt(`/flows/${fx('FLW-0002')}`)
+    await card('Cooldown')
+    expect(screen.queryByRole('button', { name: 'Reset all to default' })).toBeNull()
+    cleanup()
+    useSession.getState().switchUser(OWNER)
+    renderAt(`/flows/${fx('FLW-0001')}?revision=1`)
+    expect(await screen.findByRole('region', { name: 'Viewing W4-R1' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Reset all to default' })).toBeNull()
   })
 })
