@@ -102,7 +102,7 @@ carry `?project=<project ID>` to open a screen in that project; case links selec
 | Project › Members (sidebar) | Project roles for this project (add / remove; roles without merchant-wide permissions); merchant-role users listed as inherited (read-only) |
 | Audit Log | DEC-42 events of the project, with actor role; the whole merchant's in Merchant settings › Audit log |
 | Merchant settings › General | Details for everyone with access; super admins and staff with Merchants permissions edit, per the FRS: registration number, country, contact; Onboarding → Active → Suspended → Terminated with reasons (suspension locks the merchant's users out and stops its API keys); never deleted; a new merchant gets a Default project and owner |
-| Workflow Registry | Versions and flows using them (read-only with Registry View); statuses Draft, Internal testing (internal users only), Limited release (ticked merchants, Merchant access in Edit), Active, Deprecated (DEC-56) |
+| Workflow Registry | Versions read from Ballerine (`src/mocks/ballerine.ts` in the mock; a new definition appears as Draft, DEC-119) and flows using them (read-only with Registry View); statuses Draft, Internal testing (internal users only), Limited release (ticked merchants, Merchant access…), Active, Deprecated (DEC-56) |
 | Platform Users | Users (platform staff: one platform role, every merchant) and Roles (platform roles), created by super admins; the one super admin is listed first, read-only (created at setup, never changed, DEC-110); merchant users get one merchant role (Member by default) in Merchant settings |
 | Project › Roles (sidebar) | The project's role table: System Default project roles and its own Custom roles; New role, Duplicate from another project |
 

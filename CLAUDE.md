@@ -79,7 +79,7 @@ UAT scenarios: `docs/SCENARIOS.md`.
 src/domain/     types, openQuestions, roles (permissions, assignments, grant rules), access (actions → permissions),
                 checkRules (status), claimRules, conditions (engine), decisionReasons (reviewer), telemetry,
                 thresholds, flowSettings, flowRules, registryRules, projectSettings, dashboards, audit, webhook
-src/mocks/      malaysia.ts, builders.ts, seed.ts, mockDb.ts, fixtures/ (catalog: registry/projects/flows, merchants,
+src/mocks/      malaysia.ts, builders.ts, seed.ts, mockDb.ts, ballerine.ts (the workflow definitions, DEC-119), fixtures/ (catalog: registry/projects/flows, merchants,
                 users: accounts, edgeCases: S01–S20)
 src/services/   verification, project, flow, registry, integration, userAdmin (Users, project Members), role, admin (Admins), merchantAdmin,
                 merchant, user, audit, analytics, liveUpdates, devService (dev-only), claimSweep, network
@@ -100,7 +100,8 @@ docs/           DECISIONS.md, OPEN_QUESTIONS.md, SCENARIOS.md
   read-only view and restore, platform defaults with Reset all to default (DEC-118), Integration: the flow's API keys and
   webhook, DEC-117), Audit Log.
   Outer layer (DEC-109): Merchants page, Merchant settings (General, Users, Roles, Billing, Audit log), Platform Users
-  (Users + Roles; the super admin read-only), Workflow Registry. Inner header: `Merchant ▾ / Project ▾` + roles in the project.
+  (Users + Roles; the super admin read-only), Workflow Registry (read from Ballerine, `src/mocks/ballerine.ts`; new definitions
+  come in as Draft; only status, default and Merchant access are set in the portal, DEC-119). Inner header: `Merchant ▾ / Project ▾` + roles in the project.
   Mock Login.
   `/` is the Merchants page (no separate Home); UAT scenario links and data coverage are on the mock-only `/uat` page (Dev menu).
 - Retired (DEC-85): eKYC Workflow, Developers, Merchant Workflow Directory, the merchant-level config, the two-role

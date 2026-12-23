@@ -503,9 +503,9 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
 
   | Status | Who can choose it for a new flow |
   |---|---|
-  | `Draft` | nobody (being registered) |
+  | `Draft` | nobody (new from Ballerine, DEC-119) |
   | `Internal testing` | internal users only: super admins and platform staff with Flows Create; never a merchant. Sessions on it are not charged (DEC-60) |
-  | `Limited release` | internal users, and users of the merchants ticked under **Merchant access** in the version's Edit modal |
+  | `Limited release` | internal users, and users of the merchants ticked under the version's **Merchant access** |
   | `Active` | everyone who may create flows |
   | `Deprecated` | nobody; existing flows keep running and show a "version deprecated" warning |
 
@@ -517,8 +517,8 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
     Internal testing version (the uncharged test sessions), are seen by internal users only. Merchant users don't see them
     anywhere: Flows, Flow Detail ("not found"), flow filters, Verifications (the case is "not found"), dashboards and
     Billing. If the version moves on (e.g. to Limited release), the flow shows; its earlier test sessions stay internal.
-  - **(changed 2026-11-24, DEC-115)** No field locks: the name, the Definition (JSON) and Merchant access can be edited at
-    any status. Changing the definition of a version that flows use needs a reason.
+  - **(changed 2026-11-24, DEC-115; changed 2026-12-23, DEC-119)** No field locks. The name and the Definition (JSON) come
+    from Ballerine and are never edited in the portal; Merchant access can change at any time while Limited release.
   - No hard delete.
   - **(changed 2026-11-24, DEC-115)** No state machine references: a running status no longer needs them.
 - **DEC-57** **(new)** Exactly one version is "**Default for new merchants**" and it must be Active. It cannot be deprecated
@@ -534,7 +534,7 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
   decides; the portal reads its JSON** [PO 2026-11-24]. The portal never decides what a workflow does (which steps run,
   what the face is matched against, what the session needs): the backend workflow does. The portal pushes the chosen
   version and the flow's tunable settings, and pulls the results back.
-  - **Register version:** **Workflow code** (W<number>, never reused), **Name**, and the **Definition (JSON)** pasted from the
+  - ~~**Register version:**~~ (removed 2026-12-23, DEC-119: versions come from Ballerine) **Workflow code** (W<number>, never reused), **Name**, and the **Definition (JSON)** pasted from the
     backend. Nothing else: no step checkboxes, face match select, email requirement, threshold checkboxes, risk-minimum
     checkbox, state machine references, description or release notes.
   - The portal reads the JSON and shows what it understood, read-only ("Document → Selfie → Liveness · Tunable: Face match,
@@ -547,7 +547,8 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
     portal uses it only to label the case page.
   - **No email requirement in the portal:** what a session must send (e.g. an email for risk) is the workflow's business.
     Flow Detail has no Requirements section and the sample request has no email (replaces DEC-50's "Requirements" row).
-  - **Edit** (changed 2026-11-24, PO: "the JSON should be editable"): the name, the Definition (JSON) at **any status**, and
+  - ~~**Edit**~~ (removed 2026-12-23, DEC-119: the JSON changes in Ballerine; Merchant access has its own action)
+    (changed 2026-11-24, PO: "the JSON should be editable"): the name, the Definition (JSON) at **any status**, and
     Merchant access while Limited release. When flows use the version and the definition changes, the dialog says how many
     flows follow it and asks for a **Reason for change** (audited with the old and new JSON). Those flows follow the new
     definition for new sessions; Flow Detail shows the settings it allows. A flow made before its version gained a RISK step
@@ -557,6 +558,25 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
       steps; its status never changes. Industry practice (Persona, Onfido Studio) pins each case to the published version.
   - The expanded row shows the Definition (JSON) (read-only, Copy) and the flows using the version. Changes are audited
     (`WORKFLOW_REGISTERED`, `WORKFLOW_UPDATED` with the old and new name or JSON).
+  - **(changed 2026-12-23, DEC-119)** Register version and Edit (name, JSON) are gone: versions come from Ballerine.
+- **DEC-119** **(new; replaces Register version and Edit of DEC-115)** **The registry is read from Ballerine** [PO 2026-12-23].
+  The portal never registers or edits a workflow: every workflow definition in Ballerine shows in the registry by itself.
+  - **A new definition** appears as a new version in **Draft** (nobody can build on it) until a super admin (or staff with
+    Registry Manage) changes its status. Audited `WORKFLOW_REGISTERED` by SYSTEM.
+  - **A changed definition** is picked up as it is: the stored JSON and what the portal reads from it (name, steps,
+    tunable) follow Ballerine. Flows on that version follow it for new sessions (as in DEC-115). No reason is asked: nobody
+    in the portal made the change. Audited `WORKFLOW_UPDATED` by SYSTEM, with the old and new name or JSON.
+  - **Code and name come from the definition:** `workflowCode` (W<number>, DEC-116) and `name` join the OQ-39 contract.
+  - **Portal settings stay** (DEC-56, DEC-57): **Change status…** (any status, with a reason), **Make default for new
+    merchants**, and **Merchant access…** (the row's ⋯ menu; was in Edit; disabled with the reason unless the version is
+    in Limited release, DEC-78). Everything tied to
+    the status stays: who can choose it for a new flow, Internal testing hidden from merchants and not charged (DEC-60),
+    the deprecated warning.
+  - **"Updated"** shows SYSTEM for a Ballerine change, or the person for a status, default or access change.
+  - **Not handled:** a definition removed from Ballerine, or one the portal cannot read (no code, no steps…). The backend
+    prevents both; the mock skips an unreadable definition and keeps a removed one as it was.
+  - Mock: `src/mocks/ballerine.ts` stands in for Ballerine. Add or change a definition there and reload the registry to see
+    it appear (the registry syncs whenever it is read). In the product the backend keeps the registry in step.
 
 ## Charging
 - **DEC-60** **(changed again 2026-10-27)** Sessions on an **Internal testing** version (DEC-56) are not charged. Otherwise,
