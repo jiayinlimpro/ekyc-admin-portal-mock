@@ -186,7 +186,7 @@ export function RegistryPage() {
         <div>
           <h1 className="text-2xl font-semibold">Workflow Registry</h1>
           <p className="text-sm text-muted-foreground">Versions flows are built on. Active: everyone; Limited release: listed merchants; Internal testing: internal users only.</p>
-          <p className="text-sm text-muted-foreground">Read from Ballerine: a new workflow definition appears here in Draft, and a changed one is picked up as it is.</p>
+          <p className="text-sm text-muted-foreground">Read from Ballerine: a new workflow definition appears here in Draft.</p>
         </div>
       </header>
       <section aria-label="Version list" className="overflow-x-auto rounded-lg border bg-card">

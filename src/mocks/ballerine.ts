@@ -2,13 +2,13 @@
 // workflow: the registry reads every definition here (registryService syncs whenever the registry is read).
 //
 // To see the behaviour in the mock:
-//   - add a definition below (a new `workflowCode`), then open or reload Workflow Registry: it appears as a new version in
-//     Draft, audited "Workflow registered" by SYSTEM;
-//   - change a definition's `name`, `steps` or `tunable`, then reload: the version follows it, audited "Workflow updated"
-//     by SYSTEM with the old and new value; flows on it follow it for new sessions.
+//   add a definition below (a new `workflowCode`), then open or reload Workflow Registry: it appears as a new version in
+//   Draft, audited "Workflow registered" by SYSTEM.
+// A definition is never changed once it is in Ballerine: a different workflow gets a new code.
 // Status, Default for new merchants and Merchant access are portal settings and never come from here (DEC-56, DEC-57).
-// Not handled (the backend prevents them): a definition removed from here keeps its version as it was, and a definition
-// the portal cannot read (no code, no name, unknown step…) is skipped.
+// Not handled (the backend prevents them): a changed definition (the version keeps what was first read), a definition
+// removed from here (its version stays as it was), and one the portal cannot read (no code, no name, unknown step…;
+// skipped).
 // Keys follow the draft contract OQ-39 (`registryRules.readDefinition`); other keys are kept and shown, not read.
 
 const THRESHOLDS = ['FACE_MATCH', 'LIVENESS']

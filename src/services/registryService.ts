@@ -1,6 +1,6 @@
 // Workflow Registry API (mock). DEC-56 … DEC-58, DEC-115, DEC-119. A record only: nothing here builds, deploys or calls the
 // workflow. The workflow decides what runs; every version is a workflow definition read from Ballerine (DEC-119): the
-// portal never registers or edits one. Only status, Default for new merchants and Merchant access are portal settings.
+// portal never registers or edits one, and a definition is never changed once in Ballerine. Only status, Default for new merchants and Merchant access are portal settings.
 //   GET  /registry                    list           → 200 RegistryRow[]           (Super admin)
 //   GET  /registry/selectable?merchantId=  listSelectable → 200 SelectableVersion[]  (anyone who may create flows; DEC-56)
 //   PUT  /registry/{code}/access      setMerchantAccess → 200 RegistryEntry | 422 VALIDATION (Limited release only)
@@ -70,18 +70,17 @@ function audit(actor: Actor, action: AuditAction, code: WorkflowCode, details: R
 const merchantsText = (ids: readonly string[]) => ids.map((id) => db.state().merchants.find((m) => m.merchantId === id)?.name ?? id).join(', ') || '—'
 
 /**
- * REQ: DEC-119 — brings the registry in step with Ballerine: new definitions become Draft versions, changed ones replace the
- * stored JSON. Each is audited by SYSTEM. In the product the backend does this; the mock does it whenever the registry is read.
+ * REQ: DEC-119 — brings the registry in step with Ballerine: each new definition becomes a Draft version, audited by
+ * SYSTEM. Definitions are never changed once in Ballerine, so existing versions are left as they are. In the product the backend does this; the mock does it whenever the registry is read.
  */
 export function syncFromBallerine(): void {
   const at = now()
   const sync = syncWithBallerine(db.state().registry, ballerine.definitions(), at.toISOString(), () => newId('wfv'))
-  if (!sync.added.length && !sync.changed.length) return
+  if (!sync.added.length) return
   db.setState({ registry: sync.registry })
   const system = (action: AuditAction, code: WorkflowCode, details: Record<string, unknown>) =>
     db.appendAudit(makeAudit({ id: '', now: at, action, actor: 'SYSTEM', ip: '-', details: { code, ...details } }))
   for (const e of sync.added) system('WORKFLOW_REGISTERED', e.code, { name: e.name, phases: e.phases, status: e.status })
-  for (const c of sync.changed) system('WORKFLOW_UPDATED', c.code, { changes: c.changes })
 }
 
 export const mockRegistryService: RegistryService = {

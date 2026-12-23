@@ -547,7 +547,7 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
     portal uses it only to label the case page.
   - **No email requirement in the portal:** what a session must send (e.g. an email for risk) is the workflow's business.
     Flow Detail has no Requirements section and the sample request has no email (replaces DEC-50's "Requirements" row).
-  - ~~**Edit**~~ (removed 2026-12-23, DEC-119: the JSON changes in Ballerine; Merchant access has its own action)
+  - ~~**Edit**~~ (removed 2026-12-23, DEC-119: definitions are not changed once in Ballerine; Merchant access has its own action)
     (changed 2026-11-24, PO: "the JSON should be editable"): the name, the Definition (JSON) at **any status**, and
     Merchant access while Limited release. When flows use the version and the definition changes, the dialog says how many
     flows follow it and asks for a **Reason for change** (audited with the old and new JSON). Those flows follow the new
@@ -563,20 +563,20 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
   The portal never registers or edits a workflow: every workflow definition in Ballerine shows in the registry by itself.
   - **A new definition** appears as a new version in **Draft** (nobody can build on it) until a super admin (or staff with
     Registry Manage) changes its status. Audited `WORKFLOW_REGISTERED` by SYSTEM.
-  - **A changed definition** is picked up as it is: the stored JSON and what the portal reads from it (name, steps,
-    tunable) follow Ballerine. Flows on that version follow it for new sessions (as in DEC-115). No reason is asked: nobody
-    in the portal made the change. Audited `WORKFLOW_UPDATED` by SYSTEM, with the old and new name or JSON.
+  - **(changed 2026-12-23)** **Definitions are not changed** once they are in Ballerine: a different workflow gets a new
+    code [PO 2026-12-23]. A version keeps the definition the portal first read; flows on it never see their workflow change.
   - **Code and name come from the definition:** `workflowCode` (W<number>, DEC-116) and `name` join the OQ-39 contract.
   - **Portal settings stay** (DEC-56, DEC-57): **Change status…** (any status, with a reason), **Make default for new
     merchants**, and **Merchant access…** (the row's ⋯ menu; was in Edit; disabled with the reason unless the version is
     in Limited release, DEC-78). Everything tied to
     the status stays: who can choose it for a new flow, Internal testing hidden from merchants and not charged (DEC-60),
     the deprecated warning.
-  - **"Updated"** shows SYSTEM for a Ballerine change, or the person for a status, default or access change.
-  - **Not handled:** a definition removed from Ballerine, or one the portal cannot read (no code, no steps…). The backend
-    prevents both; the mock skips an unreadable definition and keeps a removed one as it was.
-  - Mock: `src/mocks/ballerine.ts` stands in for Ballerine. Add or change a definition there and reload the registry to see
-    it appear (the registry syncs whenever it is read). In the product the backend keeps the registry in step.
+  - **"Updated"** shows SYSTEM for a version added from Ballerine, or the person for a status, default or access change.
+  - **Not handled:** a definition changed in Ballerine, removed from it, or one the portal cannot read (no code, no
+    steps…). The backend prevents all three; the mock ignores a changed definition, keeps a removed one as it was and
+    skips an unreadable one.
+  - Mock: `src/mocks/ballerine.ts` stands in for Ballerine. Add a definition there and reload the registry to see it
+    appear (the registry syncs whenever it is read). In the product the backend keeps the registry in step.
 
 ## Charging
 - **DEC-60** **(changed again 2026-10-27)** Sessions on an **Internal testing** version (DEC-56) are not charged. Otherwise,

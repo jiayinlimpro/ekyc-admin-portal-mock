@@ -9,7 +9,6 @@ import { isServiceError } from './errors'
 import { flowService } from './flowService'
 import { registryService } from './registryService'
 import { fx } from '@/lib/ids'
-import { DEFAULT_RISK_MINIMUMS } from '@/domain/openQuestions'
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -86,18 +85,13 @@ describe('registryService read from Ballerine (DEC-119)', () => {
     expect((await registryService.listSelectable(ADMIN, fx('MER-0002'))).map((v) => v.code)).not.toContain('W7')
   })
 
-  it('Given W4 changed in Ballerine, then W4 follows it as it is (no reason), stays Active, audited by SYSTEM with the old and new JSON; flows on W3 get the risk default when W3 gains RISK (DEC-115)', async () => {
-    const before = entry('W4').definition
-    inBallerine(def('W4', 'ID + Selfie + Liveness + Risk', ['DOCUMENT', 'SELFIE', 'LIVENESS', 'RISK']), def('W3', 'ID + Liveness', ['DOCUMENT', 'LIVENESS', 'RISK']))
+  it('Given a definition changed in Ballerine (never expected), then not handled: W4 keeps what was first read and nothing is audited', async () => {
+    const before = entry('W4')
+    const audit = db.state().audit.length
+    inBallerine(def('W4', 'Renamed', ['DOCUMENT', 'SELFIE', 'LIVENESS', 'RISK']))
     await registryService.list(ADMIN)
-    expect(entry('W4')).toMatchObject({ name: 'ID + Selfie + Liveness + Risk', status: 'ACTIVE', phases: ['ID_CAPTURE', 'SELFIE_CAPTURE', 'LIVENESS_CHECK', 'RISK_ASSESSMENT'], faceMatchMethod: 'ID_VS_SELFIE', updatedBy: 'SYSTEM' })
-    const updated = (await auditService.list({ actions: ['WORKFLOW_UPDATED'] }, ADMIN)).items.find((e) => e.details.code === 'W4')!
-    expect(updated.actor).toEqual({ kind: 'SYSTEM' })
-    expect(updated.details.changes).toEqual([
-      { field: 'name', from: 'ID + Liveness + Risk Assessment', to: 'ID + Selfie + Liveness + Risk' },
-      { field: 'definition', from: JSON.stringify(JSON.parse(before)), to: def('W4', 'ID + Selfie + Liveness + Risk', ['DOCUMENT', 'SELFIE', 'LIVENESS', 'RISK']) },
-    ])
-    expect((await flowService.get(fx('FLW-0004'), ADMIN)).flow.settings.risk).toEqual({ enabled: true, minimums: DEFAULT_RISK_MINIMUMS })
+    expect(entry('W4')).toEqual(before)
+    expect(db.state().audit.length).toBe(audit)
   })
 
   it('Given a Draft W7 from Ballerine, then any status with a reason; Internal testing for internal users only, then Active for everyone (DEC-56)', async () => {

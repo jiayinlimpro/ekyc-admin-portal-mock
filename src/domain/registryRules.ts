@@ -1,7 +1,7 @@
 // Workflow Registry rules (DEC-56, DEC-57, DEC-58, DEC-115, DEC-119).
 // The registry is a record only: nothing here builds, deploys or calls the backend workflow. The workflow decides what
 // runs; the portal reads each workflow definition from Ballerine (DEC-119) and pushes the flow's tunable settings.
-import { CHECKS, type Check, type FaceMatchMethod, type OnboardingPhase, type RegistryEntry, type RegistryStatus, type RuleError, type SettingChange, type WorkflowCode } from './types'
+import { CHECKS, type Check, type FaceMatchMethod, type OnboardingPhase, type RegistryEntry, type RegistryStatus, type RuleError, type WorkflowCode } from './types'
 
 export const CODE_PATTERN = /^W[0-9]{1,3}$/
 
@@ -81,45 +81,29 @@ export function normaliseDefinition(json: string): string {
   }
 }
 
-const compact = (json: string) => JSON.stringify(JSON.parse(json))
-
-/** The result of reading Ballerine: the registry afterwards, the versions it added, and what changed in the others. */
+/** The result of reading Ballerine: the registry afterwards and the versions it added. */
 export interface RegistrySync {
   registry: RegistryEntry[]
   added: RegistryEntry[]
-  changed: { code: WorkflowCode; changes: SettingChange[] }[]
 }
 
 /**
  * REQ: DEC-119 — the registry follows Ballerine. A new definition becomes a new version in Draft (nobody can build on it
- * until its status changes); a changed definition replaces the stored JSON and what the portal read from it. Status,
- * default and Merchant access are portal settings and stay. Not handled (the backend prevents them): a definition the
- * portal cannot read is skipped, and a version whose definition is gone stays as it was.
+ * until its status changes). A definition is never changed once in Ballerine (a different workflow gets a new code), so
+ * a version keeps what was first read. Not handled (the backend prevents them): a changed definition (ignored), a
+ * definition the portal cannot read (skipped), and a version whose definition is gone (stays as it was).
  */
 export function syncWithBallerine(entries: readonly RegistryEntry[], definitions: readonly string[], at: string, newEntryId: () => string): RegistrySync {
   const registry = [...entries]
   const added: RegistryEntry[] = []
-  const changed: RegistrySync['changed'] = []
   for (const json of definitions) {
     const read = readDefinition(json).definition
-    if (!read) continue
-    const definition = normaliseDefinition(json)
-    const i = registry.findIndex((e) => e.code === read.code)
-    if (i < 0) {
-      const entry: RegistryEntry = { entryId: newEntryId(), ...read, definition, accessMerchantIds: [], status: 'DRAFT', isDefault: false, registeredAt: at, registeredBy: 'SYSTEM', updatedAt: at, updatedBy: 'SYSTEM' }
-      registry.push(entry)
-      added.push(entry)
-      continue
-    }
-    const e = registry[i]
-    const changes: SettingChange[] = []
-    if (e.name !== read.name) changes.push({ field: 'name', from: e.name, to: read.name })
-    if (e.definition !== definition) changes.push({ field: 'definition', from: compact(e.definition), to: compact(definition) })
-    if (!changes.length) continue
-    registry[i] = { ...e, ...read, definition, updatedAt: at, updatedBy: 'SYSTEM' }
-    changed.push({ code: e.code, changes })
+    if (!read || registry.some((e) => e.code === read.code)) continue
+    const entry: RegistryEntry = { entryId: newEntryId(), ...read, definition: normaliseDefinition(json), accessMerchantIds: [], status: 'DRAFT', isDefault: false, registeredAt: at, registeredBy: 'SYSTEM', updatedAt: at, updatedBy: 'SYSTEM' }
+    registry.push(entry)
+    added.push(entry)
   }
-  return { registry, added, changed }
+  return { registry, added }
 }
 
 /** REQ: DEC-56 / DEC-119 — Merchant access is set only while the version is in Limited release. */

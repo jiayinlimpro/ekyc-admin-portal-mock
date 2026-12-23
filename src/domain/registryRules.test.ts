@@ -75,7 +75,7 @@ describe('registry: read from Ballerine (DEC-119)', () => {
   const registry = [{ ...entry('W3', 'ACTIVE', true), ...readDefinition(pretty(W3)).definition!, definition: pretty(W3) }]
 
   it('Given the same definitions, then nothing changes', () => {
-    expect(syncWithBallerine(registry, [json(W3)], AT, ids)).toEqual({ registry, added: [], changed: [] })
+    expect(syncWithBallerine(registry, [json(W3)], AT, ids)).toEqual({ registry, added: [] })
   })
 
   it('Given a new definition, then it becomes a Draft version found by SYSTEM, read from its JSON, with no merchants and not the default', () => {
@@ -87,24 +87,11 @@ describe('registry: read from Ballerine (DEC-119)', () => {
     expect(sync.added[0].definition).toBe(pretty({ ...W5, workflowCode: 'W7', name: 'Next' })) // stored pretty-printed
   })
 
-  it('Given a changed definition, then the version follows it; status, default and Merchant access stay; the old and new name and JSON are kept for the audit', () => {
-    const next = { ...W3, name: 'ID + Liveness + Risk', steps: ['DOCUMENT', 'LIVENESS', 'RISK'] }
-    const sync = syncWithBallerine(registry, [json(next)], AT, ids)
-    expect(sync.registry[0]).toMatchObject({ code: 'W3', name: 'ID + Liveness + Risk', phases: ['ID_CAPTURE', 'LIVENESS_CHECK', 'RISK_ASSESSMENT'], status: 'ACTIVE', isDefault: true, updatedAt: AT, updatedBy: 'SYSTEM' })
-    expect(sync.changed).toEqual([
-      {
-        code: 'W3',
-        changes: [
-          { field: 'name', from: 'ID + Liveness', to: 'ID + Liveness + Risk' },
-          { field: 'definition', from: json(W3), to: json(next) },
-        ],
-      },
-    ])
-  })
-
-  it('Given an unreadable definition, or a version no longer in Ballerine, then not handled: skipped, and kept as it was', () => {
-    const sync = syncWithBallerine(registry, ['{ not json', json({ ...W5, workflowCode: 'W8', steps: [] })], AT, ids)
-    expect(sync).toEqual({ registry, added: [], changed: [] })
+  it('Given a changed, an unreadable or a removed definition, then not handled: the version keeps what was first read, the unreadable one is skipped', () => {
+    const changed = { ...W3, name: 'ID + Liveness + Risk', steps: ['DOCUMENT', 'LIVENESS', 'RISK'] } // never happens: a different workflow gets a new code
+    expect(syncWithBallerine(registry, [json(changed)], AT, ids)).toEqual({ registry, added: [] })
+    expect(syncWithBallerine(registry, ['{ not json', json({ ...W5, workflowCode: 'W8', steps: [] })], AT, ids)).toEqual({ registry, added: [] })
+    expect(syncWithBallerine(registry, [], AT, ids)).toEqual({ registry, added: [] })
   })
 
   it('Given Merchant access, then only while Limited release (DEC-56)', () => {
