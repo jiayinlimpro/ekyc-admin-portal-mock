@@ -25,8 +25,8 @@ const PAGE_SIZES = [25, 50, 100] as const
 
 function csvFor(r: BillingReport, names: { projectName: (id: string) => string; flowName: (id: string) => string }) {
   const cell = (v: string | number) => (/[",\n]/.test(String(v)) ? `"${String(v).replaceAll('"', '""')}"` : String(v))
-  const head = ['Verification ID', 'Reference ID', 'Session', 'Project', 'Flow', 'Session started (MYT)', 'Verification Status', 'Workflow', 'Tokens', 'Retry tokens', 'Cost (RM)']
-  const rows = r.lines.map((l) => [l.verificationId, l.referenceId, l.sessionNo, names.projectName(l.projectId), names.flowName(l.flowId), formatMyt(l.chargedAt), STATUS_LABELS[l.status], l.workflowVersion, l.tokens, l.retryTokens, l.cost.toFixed(2)])
+  const head = ['Verification ID', 'Reference ID', 'Project', 'Flow', 'Session started (MYT)', 'Verification Status', 'Workflow', 'Tokens', 'Retry tokens', 'Cost (RM)']
+  const rows = r.lines.map((l) => [l.verificationId, l.referenceId, names.projectName(l.projectId), names.flowName(l.flowId), formatMyt(l.chargedAt), STATUS_LABELS[l.status], l.workflowVersion, l.tokens, l.retryTokens, l.cost.toFixed(2)])
   return [head, ...rows].map((row) => row.map(cell).join(',')).join('\n')
 }
 
@@ -101,7 +101,7 @@ export function BillingPage() {
       </div>
 
       <div className={cn('grid gap-4 sm:grid-cols-2 lg:grid-cols-4 transition-opacity', loading && r && 'opacity-60')} aria-busy={loading}>
-        <StatTile label="Verifications" value={t ? fmtInt(t.verifications) : '—'} note="Cases of every status; a continued case has a line per session" />
+        <StatTile label="Verifications" value={t ? fmtInt(t.verifications) : '—'} note="Every status; a returning Reference ID is a new verification" />
         <StatTile label="Tokens" value={t ? fmtInt(t.tokens) : '—'} note="Document, selfie and liveness submissions" />
         <StatTile label="Cost of Retries" value={t ? money(t.retryCost) : '—'} note={t ? `${fmtInt(t.retryTokens)} submissions after the first in a phase` : undefined} />
         <StatTile label="Total" value={t ? money(t.cost) : '—'} note={period ? periodLabel(period) : undefined} />
@@ -138,14 +138,12 @@ export function BillingPage() {
                     </tr>
                   ))}
                 {r?.lines.slice((page - 1) * pageSize, page * pageSize).map((l) => (
-                  <tr key={`${l.verificationId}:${l.sessionNo}`} className="border-t">
+                  <tr key={l.verificationId} className="border-t">
                     <td className="px-3 py-2">
                       {/* REQ: DEC-114 — the Verification ID opens the case. */}
                       <Link to={`/verifications/${l.verificationId}`} className="font-mono text-xs whitespace-nowrap text-blue-700 hover:underline dark:text-blue-400">
                         {l.verificationId}
                       </Link>
-                      {/* REQ: DEC-113 — a continued case has a line per session */}
-                      {l.sessionNo > 1 && <div className="text-[11px] whitespace-nowrap text-muted-foreground">Session {l.sessionNo}</div>}
                     </td>
                     <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{l.referenceId}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{d.names.projectName(l.projectId)}</td>

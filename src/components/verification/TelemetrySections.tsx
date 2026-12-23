@@ -99,14 +99,14 @@ export function TelemetrySection({ v }: { v: VerificationDetail }) {
 
 const n1 = (x?: number) => (x === undefined ? '—' : x.toFixed(1))
 
-/** REQ: DEC-17 / DEC-105 — each attempt under the same Reference ID, with its face image and every score. */
+/** REQ: DEC-17 / DEC-105 / DEC-113 — each attempt of this verification (its retries), with its face image and every score. */
 export function AttemptsSection({ v }: { v: VerificationDetail }) {
   const v1 = v.steps.faceMatchMethod === 'ID_VS_SELFIE'
   const hasLiveness = v.checks.some((c) => c.check === 'LIVENESS')
   return (
     <Section
       title="Attempts"
-      aside={<span className="text-xs text-muted-foreground">{v.sessionRows.length > 1 ? `Session ${v.sessionRows.length} (current) · ` : ''}Same Reference ID for every retry</span>}
+      aside={<span className="text-xs text-muted-foreground">Every retry of this verification (same Verification ID and Reference ID)</span>}
     >
       <div className="overflow-x-auto">
         <table className="w-full text-sm" aria-label="Attempts">

@@ -31,12 +31,6 @@ describe('summarizeAudit', () => {
     )
   })
 
-  it('CASE_RESUMED names the new session, the previous status and a flow move (DEC-113)', () => {
-    const d = { fromStatus: 'UNSUCCESSFUL', toStatus: 'PROCESSING', sessionNo: 2, fromFlowId: 'flw_a', toFlowId: 'flw_b', fromFlowName: 'Malaysian onboarding', toFlowName: 'Foreigner onboarding' }
-    expect(summarizeAudit(e('CASE_RESUMED', d))).toBe('Session 2 started by the same Reference ID: Unsuccessful → Processing · flow Malaysian onboarding → Foreigner onboarding')
-    expect(summarizeAudit(e('CASE_RESUMED', { ...d, toFlowId: 'flw_a', toFlowName: 'Malaysian onboarding' }))).toBe('Session 2 started by the same Reference ID: Unsuccessful → Processing')
-  })
-
   it('Given an API key or webhook event, then it names the flow and the key by name, never the key ID (DEC-117, DEC-97)', () => {
     expect(summarizeAudit(e('API_KEY_CREATED', { keyId: 'key_abc123', name: 'Staging', flowId: 'flw_x', flowName: 'Malaysian onboarding' }))).toBe('Flow Malaysian onboarding · “Staging”')
     const rotated = summarizeAudit(e('API_KEY_ROTATED', { keyId: 'key_abc123', name: 'Production', flowName: 'Malaysian onboarding', changes: [{ field: 'Secret', from: 'sk_mock_…1111', to: 'sk_mock_…2222' }] }))

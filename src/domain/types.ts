@@ -51,30 +51,6 @@ export type DocumentType = 'MYKAD' | 'PASSPORT' | 'DRIVING_LICENSE'
 
 export type AttemptOutcome = 'COMPLETED' | 'ABORTED' | 'TIMED_OUT' | 'FAILED_RETAKE'
 
-/**
- * REQ: DEC-113 — one session of a case. A returning Reference ID starts a new session on the same case; the case's own
- * fields (flow, revision, scores, attempts, telemetry, status) always describe the current (last) session.
- */
-export interface CaseSession {
-  sessionNo: number // shown as "Session 1, 2, 3"
-  startedAt: string
-  flowId: string // the flow it ran on: a case can move to another flow of its project
-  workflowVersion: WorkflowVersion
-  configRevision: number // its "Rules applied"
-  ended?: SessionEnd // set when a later session started; the current session has none
-}
-
-/** REQ: DEC-113 / DEC-60 — how an earlier session ended, what it cost, and its attempts (kept for the history). */
-export interface SessionEnd {
-  status: 'REJECTED' | 'UNSUCCESSFUL'
-  reason?: string
-  at: string
-  by: UpdatedBy
-  tokens: number
-  retryTokens: number
-  attempts: Attempt[]
-}
-
 export interface Attempt {
   attemptId: string // att_… (DEC-97); shown as "Attempt 1, 2, 3", never by ID
   attemptNo: number
@@ -157,9 +133,13 @@ export interface ClaimHolder {
   fullName: string
 }
 
+/**
+ * REQ: DEC-113 — one verification = one workflow execution (session): its retries are its attempts. A returning Reference ID
+ * starts a new verification with its own Verification ID; an ended verification never changes again.
+ */
 export interface Verification {
-  verificationId: string // vrf_… — the case's own ID: URLs, webhooks, audit (DEC-97)
-  referenceId: string // the merchant's own Reference ID, sent at session creation; never the key (DEC-97, OQ-28)
+  verificationId: string // vrf_… — the verification's own ID: URLs, webhooks, audit (DEC-97, DEC-114)
+  referenceId: string // the merchant's own Reference ID, sent at session creation; may repeat (DEC-113); never the key (DEC-97)
   merchantId: string
   workflowVersion: WorkflowVersion
   status: VerificationStatus
@@ -190,7 +170,6 @@ export interface Verification {
   idCaptureSoftRejects: number // REQ: DEC-108 — submitted ID images that failed before the last one: each used a Document retry
   statusDetail?: string // e.g. "Auto-Reject < 70 · Auto-Pass ≥ 85 · Actual 78"
   decidedReasons?: DecisionReasonRef[] // REQ: DEC-106 — set by a manual decision
-  sessions: CaseSession[] // REQ: DEC-113 — oldest first; the last one is the current session
 }
 
 // REQ: DEC-40 — list rows carry no PII beyond name/ref, no client metadata and no duplicate-user information.
@@ -225,8 +204,7 @@ export type VerificationDetail = Verification & {
   steps: { phases: OnboardingPhase[]; faceMatchMethod: FaceMatchMethod; runsRisk: boolean; riskMinimumsPerFlow: boolean } // from the registry version
   checks: CheckEvaluation[] // face match / liveness: threshold applied, result, retries used / allowed
   phases: PhaseEvaluation[] // REQ: DEC-108 — submissions and retries per phase
-  newSessionAllowedAt?: string // REQ: DEC-26 / DEC-113 — REJECTED or UNSUCCESSFUL with a cooldown: when the same Reference ID may start a new session
-  sessionRows: (CaseSession & { flowName: string; revisionLabel: string; tokens: number })[] // REQ: DEC-113 — for the Sessions section
+  newSessionAllowedAt?: string // REQ: DEC-26 / DEC-113 — REJECTED or UNSUCCESSFUL with a cooldown: when the same Reference ID may start a new verification
   reasonOptions: DecisionReason[] // REQ: DEC-106 — the project's active decision reasons, for the decision panel
 }
 
@@ -290,7 +268,7 @@ export interface DecisionReasonRef {
 
 // REQ: DEC-42 — event names, grouped as in DECISIONS.md.
 export const AUDIT_ACTION_GROUPS = {
-  Cases: ['SENSITIVE_PII_VIEW', 'CASE_CLAIMED', 'CASE_RELEASED', 'CASE_CLAIM_EXPIRED', 'CASE_DECISION_APPROVED', 'CASE_DECISION_REJECTED', 'CASE_DECISION_BLOCKED', 'CASE_RESUMED'],
+  Cases: ['SENSITIVE_PII_VIEW', 'CASE_CLAIMED', 'CASE_RELEASED', 'CASE_CLAIM_EXPIRED', 'CASE_DECISION_APPROVED', 'CASE_DECISION_REJECTED', 'CASE_DECISION_BLOCKED'],
   Flows: ['FLOW_CREATED', 'FLOW_ACTIVATED', 'FLOW_RETIRED', 'FLOW_SETTING_CHANGED'],
   Projects: ['PROJECT_CREATED', 'PROJECT_RENAMED', 'PROJECT_ARCHIVED', 'PROJECT_SETTING_CHANGED'],
   Integration: ['API_KEY_CREATED', 'API_KEY_ROTATED', 'API_KEY_REVOKED', 'WEBHOOK_CHANGED'],

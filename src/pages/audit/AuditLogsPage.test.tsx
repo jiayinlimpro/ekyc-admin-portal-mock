@@ -76,11 +76,12 @@ describe('Audit Logs', () => {
     expect(screen.getAllByText(/Claim by Ali Bin Ahmad expired/).length).toBeGreaterThan(0)
   })
 
-  it('Given S32 came back on another flow, then a SYSTEM CASE_RESUMED entry names the session and the flow move (DEC-113)', async () => {
-    renderAt('/audit?ref=kyc-260901-900032&action=CASE_RESUMED') // the merchant's value, any case
+  it('Given S32 came back on another flow, then the Reference ID filter shows Ali\'s rejection on the first verification, and no event for the new one starting (DEC-113)', async () => {
+    renderAt('/audit?ref=kyc-260901-900032&action=CASE_DECISION_REJECTED') // the merchant's value, any verification
     const r = await rows('Audit entries')
     expect(r).toHaveLength(1)
-    expect(r[0].textContent).toContain('Session 2 started by the same Reference ID: Rejected → Processing · flow Malaysian onboarding → Premium accounts')
+    expect(r[0].textContent).toContain(verificationIdOf('KYC-260901-900032')) // the first verification, not the one in review
+    expect(r[0].textContent).toContain('Ali Bin Ahmad')
   })
 
   it('Given a Verification ID filter, then only that case’s entries, each showing the Verification ID (link) and the Reference ID in its own column (DEC-114)', async () => {

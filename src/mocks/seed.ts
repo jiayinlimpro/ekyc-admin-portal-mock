@@ -18,7 +18,7 @@ import { fx, stableId } from '@/lib/ids'
 export const SEED = 2026
 export const BACKGROUND_COUNT = 300
 /** Bump when the shape of MockDbState changes: persisted demo data is then re-seeded. */
-export const DB_VERSION = 43 // 43: registry definitions read from Ballerine carry "name" (DEC-119)
+export const DB_VERSION = 44 // 44: one verification per workflow execution; no case sessions (DEC-113 changed)
 
 export interface MockDbState {
   dbVersion: number

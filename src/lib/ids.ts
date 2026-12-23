@@ -65,8 +65,9 @@ export function fx(handle: string): string {
 }
 
 /**
- * The Verification ID of a seeded case, from its Reference ID. REQ: DEC-113 — the merchant's Reference ID may repeat in
- * another project (its own case there): `variant` (e.g. that project's handle) tells the two cases apart.
+ * The Verification ID of a seeded verification, from its Reference ID. REQ: DEC-113 — the merchant's Reference ID may repeat:
+ * a returning end user gets a new verification, and another project has its own. `variant` (e.g. '2', or that project's
+ * handle) tells them apart.
  */
 export const verificationIdOf = (referenceId: string, variant?: string) => stableId('vrf', variant ? `${referenceId}@${variant}` : referenceId)
 

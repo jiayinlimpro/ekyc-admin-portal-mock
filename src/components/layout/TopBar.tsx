@@ -199,7 +199,8 @@ function RoleLines() {
 }
 
 // REQ: DEC-114 — an exact Verification ID opens the case (like Persona's Omnisearch and Stripe's ID search); anything else is
-// the merchant's Reference ID (no fixed format): one exact match opens the case, otherwise the list.
+// the merchant's Reference ID (no fixed format): one exact match opens it, otherwise the list filtered by it (a returning end
+// user has a verification per session, DEC-113).
 const VERIFICATION_ID = /^vrf_[a-z0-9]{24}$/i
 
 function RefSearch() {
@@ -215,7 +216,7 @@ function RefSearch() {
     if (VERIFICATION_ID.test(v)) return navigate(`/verifications/${v.toLowerCase()}`) // the page checks access (DEC-72: "not found")
     const toList = `/verifications?status=ALL&referenceId=${encodeURIComponent(v)}`
     try {
-      // REQ: DEC-109 / DEC-113 — the project in the header: the same Reference ID may have its own case in another project.
+      // REQ: DEC-109 / DEC-113 — the project in the header: the same Reference ID may have its own verifications in another project.
       const projectIds = inView.map((p) => p.projectId)
       const exact = (await verificationService.list({ referenceId: v, projectIds, pageSize: 50 }, actor)).items.filter((r) => r.referenceId.toLowerCase() === v.toLowerCase())
       // REQ: DEC-104 — the case opens only for View details; otherwise the list shows it.

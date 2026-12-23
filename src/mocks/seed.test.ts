@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { canInProject, roleNamesInProject } from '@/domain/access'
 import { evaluateCase } from '@/domain/checkRules'
 import { isClaimActive } from '@/domain/claimRules'
+import { decideSessionStart } from '@/domain/caseSessions'
 import { inCooldown, revisionLabel, validateProjectName } from '@/domain/flowRules'
 import { validateFlow } from '@/domain/flowSettings'
 import { evaluateRisk } from '@/domain/checkRules'
@@ -27,11 +28,9 @@ describe('seedDatabase', () => {
     expect(seedDatabase(NOW)).toEqual(db)
   })
 
-  it('Given every case, then its Verification ID is unique, and a Reference ID is unique within its project (it may repeat across projects, DEC-113)', () => {
+  it('Given every verification, then its Verification ID is unique; a Reference ID may repeat, in its project (a returning end user) and across projects (DEC-113)', () => {
     const ids = db.verifications.map((v) => v.verificationId)
     expect(new Set(ids).size).toBe(ids.length)
-    const perProject = db.verifications.map((v) => `${v.projectId}|${v.referenceId}`)
-    expect(new Set(perProject).size).toBe(perProject.length)
     for (const v of db.verifications) expect(v.referenceId).toMatch(/^KYC-\d{6}-\d{6}$/)
     const s34 = db.verifications.filter((v) => v.referenceId === 'KYC-260901-900034')
     expect(s34.map((v) => [v.projectId, v.status]).sort()).toEqual([[fx('PRJ-0001'), 'REJECTED'], [fx('PRJ-0002'), 'APPROVED']].sort())
@@ -59,24 +58,24 @@ describe('seedDatabase', () => {
       expect(flow.merchantId, v.referenceId).toBe(v.merchantId)
       expect(v.workflowVersion, v.referenceId).toBe(flow.workflowVersion)
       const rev = revisionOf(v.flowId, v.configRevision)
-      expect(Date.parse(rev.savedAt), v.referenceId).toBeLessThanOrEqual(Date.parse(v.sessions.at(-1)!.startedAt)) // REQ: DEC-113 — the current session
+      expect(Date.parse(rev.savedAt), v.referenceId).toBeLessThanOrEqual(Date.parse(v.createdAt))
       expect(rev.settings.acceptedDocuments, v.referenceId).toContain(v.documentType)
     }
   })
 
-  it('Given every case, then its sessions are in order, the last is the current one, earlier ones ended Rejected or Unsuccessful, and each later one has a CASE_RESUMED entry (DEC-113)', () => {
-    for (const v of db.verifications) {
-      const last = v.sessions.at(-1)!
-      expect(v.sessions.map((x) => x.sessionNo), v.referenceId).toEqual(v.sessions.map((_, i) => i + 1))
-      expect(v.sessions[0].startedAt, v.referenceId).toBe(v.createdAt) // reports count the case from its first session
-      expect(last, v.referenceId).toMatchObject({ flowId: v.flowId, workflowVersion: v.workflowVersion, configRevision: v.configRevision })
-      expect(last.ended, v.referenceId).toBeUndefined()
-      for (const [i, x] of v.sessions.slice(0, -1).entries()) {
-        expect(['REJECTED', 'UNSUCCESSFUL'], v.referenceId).toContain(x.ended!.status)
-        expect(flowOf(x.flowId).projectId, v.referenceId).toBe(v.projectId) // another project would be a new case (OQ-37)
-        expect(Date.parse(revisionOf(x.flowId, x.configRevision).savedAt)).toBeLessThanOrEqual(Date.parse(x.startedAt))
-        expect(x.ended!.at < v.sessions[i + 1].startedAt, v.referenceId).toBe(true)
-        expect(db.audit.some((e) => e.action === 'CASE_RESUMED' && e.verificationId === v.verificationId && e.details.sessionNo === i + 2), v.referenceId).toBe(true)
+  it('Given a Reference ID with several verifications in a project, then each earlier one ended Rejected or Unsuccessful and the next started only when allowed (its cooldown over, DEC-113, DEC-26)', () => {
+    const byKey = new Map<string, typeof db.verifications>()
+    for (const v of db.verifications) byKey.set(`${v.projectId}|${v.referenceId}`, [...(byKey.get(`${v.projectId}|${v.referenceId}`) ?? []), v])
+    const repeated = [...byKey.values()].filter((vs) => vs.length > 1)
+    expect(repeated.map((vs) => vs.length).sort()).toEqual([2, 2, 3]) // S31, S32, S30
+    for (const vs of repeated) {
+      const inOrder = [...vs].sort((x, y) => x.createdAt.localeCompare(y.createdAt))
+      for (const [i, earlier] of inOrder.slice(0, -1).entries()) {
+        const next = inOrder[i + 1]
+        expect(['REJECTED', 'UNSUCCESSFUL'], earlier.verificationId).toContain(earlier.status)
+        const rules = revisionOf(earlier.flowId, earlier.configRevision).settings
+        expect(decideSessionStart(earlier, { status: 'ACTIVE' }, rules, new Date(next.createdAt)), next.verificationId).toEqual({ kind: 'NEW_VERIFICATION' })
+        expect(next.pii, next.verificationId).toEqual(earlier.pii) // the same end user
       }
     }
   })
@@ -290,7 +289,7 @@ describe('named scenarios (docs/SCENARIOS.md)', () => {
     const v = db.verifications.find((x) => x.verificationId === verificationIdOf(e.referenceId, e.idVariant))!
     expect(v).toBeDefined()
     expect(v.status).toBe(e.status)
-    expect(v.sessions).toHaveLength(e.sessions ?? 1) // REQ: DEC-113
+    expect(db.verifications.filter((x) => x.projectId === v.projectId && x.referenceId === e.referenceId)).toHaveLength(e.verifications ?? 1) // REQ: DEC-113
     if (e.reason) expect(v.statusReason).toBe(e.reason)
     if (e.claimedByUserId) expect(v.claimedBy?.userId).toBe(e.claimedByUserId)
     if (e.lastUpdatedBy) expect(v.lastUpdatedBy.kind).toBe(e.lastUpdatedBy)

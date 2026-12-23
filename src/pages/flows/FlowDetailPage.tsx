@@ -143,7 +143,7 @@ function Editor({
         errors={errors}
       />
 
-      {/* REQ: DEC-26 / DEC-112 / DEC-113 — the case's status picks the cooldown, whichever phase ended it. */}
+      {/* REQ: DEC-26 / DEC-112 / DEC-113 — the verification's status picks the cooldown, whichever phase ended it. */}
       <Card title="Cooldown">
         <fieldset disabled={!editable} className="grid gap-4 sm:grid-cols-2">
           <legend className="sr-only">Cooldown</legend>

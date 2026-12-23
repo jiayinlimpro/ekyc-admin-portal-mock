@@ -5,14 +5,14 @@
 //   POST /verifications/{verificationId}/claim  claim     → 200 | 409 ALREADY_CLAIMED / NOT_CLAIMABLE
 //   DELETE /verifications/{verificationId}/claim release → 200 | 409 NOT_CLAIM_OWNER
 //   POST /verifications/{verificationId}/decision decide  → 200 | 409 OWNERSHIP_CONFLICT | 422 VALIDATION
-// REQ: DEC-97 — cases are addressed by their Verification ID (vrf_…); the Reference ID is the merchant's and only searched.
+// REQ: DEC-97 / DEC-113 — a verification is addressed by its Verification ID (vrf_…); the Reference ID is the merchant's, may
+// repeat (one verification per workflow execution) and is only searched.
 import { makeAudit } from '@/domain/audit'
 import { applyDecision, checkOwnershipAtSave, decisionReason, claim as claimRule, isClaimActive, release as releaseRule, validateDecision } from '@/domain/claimRules'
 import { activeReasons, reasonsOf } from '@/domain/decisionReasons'
 import { evaluateCase } from '@/domain/checkRules'
 import { cooldownFor, newSessionAllowedAt, revisionLabel } from '@/domain/flowRules'
 import { caseInputOf } from '@/domain/telemetry'
-import { sessionTokens } from '@/domain/dashboards'
 import { hasRisk } from '@/domain/registryRules'
 import { RISK_RESULTS, VERIFICATION_STATUSES, type Actor, type Decision, type Flow, type Paged, type Project, type RiskResult, type Verification, type VerificationDetail, type VerificationStatus, type VerificationSummary } from '@/domain/types'
 import { now } from '@/lib/clock'
@@ -136,13 +136,6 @@ function toDetail(v: Verification): VerificationDetail {
     phases: ev.phases, // REQ: DEC-108
     newSessionAllowedAt: newSessionAllowedAt(v.lastUpdatedAt, cooldownFor(v.status, settings))?.toISOString(), // REQ: DEC-26 / DEC-112
     reasonOptions: activeReasons(projectById(v.projectId)!.decisionReasons), // REQ: DEC-106
-    // REQ: DEC-113 — every session with its flow's name and rules applied; tokens of the current one from the case (DEC-60).
-    sessionRows: v.sessions.map((x) => ({
-      ...x,
-      flowName: s.flows.find((f) => f.flowId === x.flowId)?.name ?? x.flowId,
-      revisionLabel: `${x.workflowVersion}-R${x.configRevision}`,
-      tokens: (x.ended ?? sessionTokens(v)).tokens,
-    })),
   })
 }
 

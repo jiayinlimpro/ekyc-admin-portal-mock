@@ -9,7 +9,6 @@ import { flowService } from './flowService'
 import { isServiceError } from './errors'
 import { merchantService } from './merchantService'
 import { verificationService as svc } from './verificationService'
-import { mytDay } from '@/domain/dashboards'
 import { fx, verificationIdOf } from '@/lib/ids'
 
 const S = (n: number) => `KYC-260901-${900000 + n}` // Reference ID
@@ -352,13 +351,12 @@ describe('analyticsService scoping (DEC-86)', () => {
     expect(report.lines.find((l) => l.referenceId === S(25))).toMatchObject({ status: 'UNSUCCESSFUL', tokens: 4, retryTokens: 3 })
   })
 
-  it('Given S30 with 3 sessions, then 3 billing lines, each with its session result, and the case counts once (DEC-60, DEC-113)', async () => {
-    const v = await svc.get(C(30), ALI)
+  it('Given S30\'s Reference ID with 3 verifications, then 3 billing lines, one per Verification ID, each with its own status (DEC-60, DEC-113)', async () => {
     const lines = []
-    for (const period of new Set(v.sessionRows.map((x) => mytDay(x.startedAt).slice(0, 7)))) // billing months are MYT
-      lines.push(...(await analyticsService.billing({ period }, ALI)).lines.filter((l) => l.verificationId === v.verificationId))
-    expect(lines.map((l) => [l.sessionNo, l.status]).sort()).toEqual([[1, 'UNSUCCESSFUL'], [2, 'REJECTED'], [3, 'APPROVED']])
-    expect(lines.find((l) => l.sessionNo === 1)!.tokens).toBe(4)
+    for (const period of await analyticsService.billingPeriods(ALI)) lines.push(...(await analyticsService.billing({ period }, ALI)).lines.filter((l) => l.referenceId === S(30)))
+    expect(lines.map((l) => l.status).sort()).toEqual(['APPROVED', 'REJECTED', 'UNSUCCESSFUL'])
+    expect(new Set(lines.map((l) => l.verificationId)).size).toBe(3)
+    expect(lines.find((l) => l.verificationId === C(30))).toMatchObject({ status: 'UNSUCCESSFUL', tokens: 4 }) // the first: 4 ID images
   })
 
   it('Given a Reviewer, then Billing is available with their projects only', async () => {

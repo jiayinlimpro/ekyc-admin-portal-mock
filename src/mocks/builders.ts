@@ -50,17 +50,17 @@ export interface CaseSpec {
   selfieFailures?: number
   /** W1: after the compared selfies, one more submitted selfie failed the quality check (DEC-112: the face match still decides). */
   lastSelfieFailed?: Partial<SelfieTelemetry>
-  /** REQ: DEC-113 — the session of the case this builds (default 1); later sessions get their own attempt IDs and telemetry. */
-  sessionNo?: number
-  /** REQ: DEC-113 — the same Reference ID in another project is another case: a variant for its Verification ID. */
+  /**
+   * REQ: DEC-113 — a variant for the Verification ID when the Reference ID has more than one verification: in another project,
+   * or a later verification in the same project (one per workflow execution). Its attempts and telemetry are its own.
+   */
   idVariant?: string
 }
 
 /** Builds a case in its SYSTEM-assigned state (checkRules.evaluateCase). Manual decisions and claims are applied afterwards. */
 export function buildCase(spec: CaseSpec): Verification {
   const rev = revisionAt(spec.revisions, spec.flow.flowId, spec.startedAt)!
-  const caseKey = spec.idVariant ? `${spec.referenceId}@${spec.idVariant}` : spec.referenceId
-  const key = (spec.sessionNo ?? 1) > 1 ? `${caseKey}#${spec.sessionNo}` : caseKey // REQ: DEC-113
+  const key = spec.idVariant ? `${spec.referenceId}@${spec.idVariant}` : spec.referenceId
   const rand = rng(key) // REQ: DEC-105 — telemetry is stable per case across resets (MOCK-05)
   const flow: FlowContext = { checks: spec.entry.configurableChecks, faceMatchMethod: spec.entry.faceMatchMethod, hasRisk: hasRisk(spec.entry), settings: rev.settings }
 
@@ -173,7 +173,7 @@ export function buildCase(spec: CaseSpec): Verification {
     documentType: spec.person.documentType,
     pii: email ? { ...spec.person.pii, email } : spec.person.pii,
     clientMetadata: spec.metadata,
-    images: { docFront: { fileId: stableId('file', `${caseKey}:doc`), url: image }, selfie: { fileId: stableId('file', `${caseKey}:selfie`), url: '/mock/selfie.svg' } },
+    images: { docFront: { fileId: stableId('file', `${key}:doc`), url: image }, selfie: { fileId: stableId('file', `${key}:selfie`), url: '/mock/selfie.svg' } },
     charged: spec.entry.status !== 'INTERNAL_TESTING', // REQ: DEC-60 / DEC-56
     projectId: spec.flow.projectId,
     flowId: spec.flow.flowId,
@@ -181,7 +181,6 @@ export function buildCase(spec: CaseSpec): Verification {
     createdAt: at(0),
     submissions: spec.submissions,
     idCaptureSoftRejects: spec.softRejects ?? 0,
-    sessions: [{ sessionNo: 1, startedAt: at(0), flowId: spec.flow.flowId, workflowVersion: spec.flow.workflowVersion as WorkflowVersion, configRevision: rev.revision }], // REQ: DEC-113
   }
 }
 

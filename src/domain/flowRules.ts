@@ -96,7 +96,7 @@ export function cooldownFor(status: VerificationStatus, settings: Pick<FlowSetti
   return 0
 }
 
-// REQ: DEC-26 / DEC-113 — the same Reference ID may start a new session on the case only from this time.
+// REQ: DEC-26 / DEC-113 — the same Reference ID may start a new verification only from this time.
 export function newSessionAllowedAt(endedAt: string, cooldownMin: number): Date | undefined {
   if (!(cooldownMin > 0)) return undefined
   return new Date(new Date(endedAt).getTime() + cooldownMin * 60_000)

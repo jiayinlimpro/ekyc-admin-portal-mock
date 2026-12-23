@@ -209,22 +209,21 @@ export function intelligenceStats(records: readonly Verification[], range: DateR
 
 /** REQ: DEC-60 — tokens = document (OCR) + W1 selfie + liveness submissions, whatever the final status (DEC-108, OQ-35). */
 export interface BillingLine {
-  verificationId: string
-  sessionNo: number // REQ: DEC-60 / DEC-113 — one line per session of the case
+  verificationId: string // REQ: DEC-60 / DEC-113 — one line per verification (one workflow execution)
   referenceId: string
   merchantId: string
   projectId: string
   flowId: string
   chargedAt: string // session started
   workflowVersion: string
-  status: VerificationStatus // "Verification Status" column: how the session ended; the current one shows the case's status
+  status: VerificationStatus // "Verification Status" column
   tokens: number
   retryTokens: number // submissions after the first in each phase: "Cost of retries"
   cost: number
 }
 
 export interface BillingTotals {
-  verifications: number // cases, each counted once however many sessions it had
+  verifications: number // each verification once (DEC-113: a returning Reference ID is a new verification)
   tokens: number
   retryTokens: number
   cost: number
@@ -233,8 +232,8 @@ export interface BillingTotals {
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-/** REQ: DEC-60 — tokens of the case's current session: document (OCR), W1 selfie and liveness submissions. */
-export function sessionTokens(v: Verification): { tokens: number; retryTokens: number } {
+/** REQ: DEC-60 — tokens of a verification: document (OCR), W1 selfie and liveness submissions. */
+export function verificationTokens(v: Verification): { tokens: number; retryTokens: number } {
   // REQ: DEC-60 / DEC-56 — sessions on an Internal testing version are not charged.
   const documents = v.charged && v.idCapture ? v.idCaptureSoftRejects + 1 : 0
   // W1: every submitted selfie, the ones the engine rejected and the ones compared with the ID (OQ-35).
@@ -243,32 +242,28 @@ export function sessionTokens(v: Verification): { tokens: number; retryTokens: n
   return { tokens: documents + selfies + liveness, retryTokens: Math.max(documents - 1, 0) + Math.max(selfies - 1, 0) + Math.max(liveness - 1, 0) }
 }
 
-/** REQ: DEC-60 / DEC-113 — one line per session, in the month the session started: the ended ones from their history. */
-export function billingLines(v: Verification, tokenPrice: number): BillingLine[] {
-  const current = sessionTokens(v)
-  return v.sessions.map((s) => {
-    const { tokens, retryTokens } = s.ended ?? current
-    return {
-      verificationId: v.verificationId,
-      sessionNo: s.sessionNo,
-      referenceId: v.referenceId,
-      merchantId: v.merchantId,
-      projectId: v.projectId,
-      flowId: s.flowId,
-      chargedAt: s.startedAt,
-      workflowVersion: s.workflowVersion,
-      status: s.ended?.status ?? v.status,
-      tokens,
-      retryTokens,
-      cost: round2(tokens * tokenPrice),
-    }
-  })
+/** REQ: DEC-60 / DEC-113 — one line per verification, in the month its session started. */
+export function billingLine(v: Verification, tokenPrice: number): BillingLine {
+  const { tokens, retryTokens } = verificationTokens(v)
+  return {
+    verificationId: v.verificationId,
+    referenceId: v.referenceId,
+    merchantId: v.merchantId,
+    projectId: v.projectId,
+    flowId: v.flowId,
+    chargedAt: v.createdAt,
+    workflowVersion: v.workflowVersion,
+    status: v.status,
+    tokens,
+    retryTokens,
+    cost: round2(tokens * tokenPrice),
+  }
 }
 
 export function billingTotals(lines: readonly BillingLine[], tokenPrice: number): BillingTotals {
   const tokens = lines.reduce((n, l) => n + l.tokens, 0)
   const retryTokens = lines.reduce((n, l) => n + l.retryTokens, 0)
-  return { verifications: new Set(lines.map((l) => l.verificationId)).size, tokens, retryTokens, cost: round2(tokens * tokenPrice), retryCost: round2(retryTokens * tokenPrice) }
+  return { verifications: lines.length, tokens, retryTokens, cost: round2(tokens * tokenPrice), retryCost: round2(retryTokens * tokenPrice) }
 }
 
 export function billingBy(lines: readonly BillingLine[], key: (l: BillingLine) => string, tokenPrice: number): (BillingTotals & { key: string })[] {

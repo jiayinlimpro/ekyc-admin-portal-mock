@@ -241,26 +241,16 @@ describe('Verification Detail', () => {
     // REQ: DEC-112 — nothing to review: no claim, no decision buttons.
     expect(decision().getByRole('status').textContent).toBe('Unsuccessful: nothing to review')
     expect(screen.queryByRole('button', { name: 'Assign to me' })).toBeNull()
-    expect(screen.getByText(/^Unsuccessful: no usable image when retries ran out — SYSTEM\. Nothing to review; the same Reference ID can start a new session\.$/)).toBeTruthy()
+    expect(screen.getByText(/^Unsuccessful: no usable image when retries ran out — SYSTEM\. Nothing to review; the same Reference ID can start a new verification\.$/)).toBeTruthy()
   })
 
-  it('Given S30 (3 sessions), then Sessions lists Unsuccessful, Rejected and the current Approved session with flow, rules and tokens (DEC-113)', async () => {
-    await open(S(30))
-    const t = within(await screen.findByRole('table', { name: 'Sessions' }))
-    const body = t.getAllByRole('row').slice(1).map((r) => [...r.querySelectorAll('th, td')].map((c) => c.textContent))
-    expect(body.map((c) => c[0])).toEqual(['Session 1', 'Session 2', 'Session 3Current'])
-    expect(body.map((c) => c[2])).toEqual(['Malaysian onboarding W4-R1', 'Malaysian onboarding W4-R1', 'Malaysian onboarding W4-R2'])
-    expect(body[0][3]).toMatch(/^Unsuccessful/)
-    expect(body[0][4]).toMatch(/^ID image smaller than 320x320 \(Retry Not Allowed\)1 attempt\(s\)/)
-    expect(body[0][6]).toBe('4') // 4 ID images (DEC-60)
-    expect(body[1][3]).toMatch(/^Rejected/)
-    expect(body[2][3]).toBe('Approved')
-    expect(screen.getByText(/^Session 3 \(current\) · Same Reference ID for every retry$/)).toBeTruthy()
-  })
-
-  it('Given a case with one session, then no Sessions section', async () => {
-    await open(S(25))
-    expect(screen.queryByRole('table', { name: 'Sessions' })).toBeNull()
+  it('Given the first verification of S30\'s Reference ID, then it stays Unsuccessful with only its own attempts, though the Reference ID passed later in a new verification (DEC-113)', async () => {
+    await open(S(30)) // the first of its 3 verifications
+    expect(screen.getAllByText('Unsuccessful').length).toBeGreaterThan(0)
+    expect(screen.getByText('ID image smaller than 320x320 (Retry Not Allowed)')).toBeTruthy()
+    expect(within(screen.getByRole('table', { name: 'Attempts' })).getAllByRole('row')).toHaveLength(2) // header + its 1 attempt
+    expect(screen.getByText('Every retry of this verification (same Verification ID and Reference ID)')).toBeTruthy()
+    expect(screen.queryByRole('table', { name: 'Sessions' })).toBeNull() // no sessions: each one is its own verification
   })
 
   it('Given S33 Unsuccessful 17 min ago under a 30-min Cooldown after Unsuccessful, then the banner says when a new session is allowed (DEC-26, DEC-112)', async () => {

@@ -55,13 +55,13 @@ export function ClaimBar({
   if (v.status === 'PROCESSING') {
     body = 'Still processing: the end user hasn’t finished the flow. This record is read-only.'
   } else if (v.status === 'UNSUCCESSFUL') {
-    // REQ: DEC-112 / DEC-113 — no usable image: nothing to review; the same Reference ID may start a new session.
+    // REQ: DEC-112 / DEC-113 — no usable image: nothing to review; the same Reference ID may start a new verification.
     icon = <Lock className="size-4 shrink-0" aria-hidden />
-    body = `Unsuccessful: no usable image when retries ran out — ${formatUpdatedBy(v.lastUpdatedBy)}. Nothing to review; the same Reference ID can start a new session.`
+    body = `Unsuccessful: no usable image when retries ran out — ${formatUpdatedBy(v.lastUpdatedBy)}. Nothing to review; the same Reference ID can start a new verification.`
   } else if (v.status !== 'PENDING_REVIEW') {
     icon = <Lock className="size-4 shrink-0" aria-hidden />
-    // REQ: DEC-113 — a reviewer never reopens a case; after a rejection the same Reference ID can start a new session.
-    body = `Decision is final — ${formatUpdatedBy(v.lastUpdatedBy)}. It cannot be reopened${v.status === 'REJECTED' ? '; the same Reference ID can start a new session' : ''}.`
+    // REQ: DEC-32 / DEC-113 — a decision is final; after a rejection the same Reference ID can start a new verification.
+    body = `Decision is final — ${formatUpdatedBy(v.lastUpdatedBy)}. It cannot be reopened${v.status === 'REJECTED' ? '; the same Reference ID can start a new verification' : ''}.`
   } else if (mine) {
     tone = warn ? 'warn' : 'mine'
     icon = <UserCheck className="size-4 shrink-0" aria-hidden />
