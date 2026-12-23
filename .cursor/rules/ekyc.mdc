@@ -46,9 +46,9 @@ UAT scenarios: `docs/SCENARIOS.md`.
   roles or staff. No access end dates. **No masking**: Verifications = View list → View details → Claim / release →
   Approve / reject; every case page open is audited. Staff email domain: OQ-31.
 - IDs (DEC-97): every stored record gets a prefixed cuid2-shaped ID from `src/lib/ids.ts` (`newId`; seeded records
-  `fx('PRJ-0001')` / `stableId`, stable across resets). Never sort by ID, never show user / role / audit IDs. A case is
-  addressed by its **Verification ID** `verificationId` (`vrf_…`, DEC-114); `referenceId` is the merchant's **Reference ID**:
-  it identifies the end user within a project (DEC-113); the merchant's value may repeat across projects, each with its own case. Verification ID first, then Reference ID, wherever both appear.
+  `fx('PRJ-0001')` / `stableId`, stable across resets). Never sort by ID, never show user / role / audit IDs. A
+  verification is addressed by its **Verification ID** `verificationId` (`vrf_…`, DEC-114); `referenceId` is the merchant's **Reference ID**:
+  it links an end user's verifications within a project (DEC-113) and may repeat, there and across projects. Verification ID first, then Reference ID, wherever both appear.
 - Only FACE_MATCH (shown as **Face match**; it judges the similarity, face vs ID photo) and LIVENESS have thresholds: autoReject/autoPass, chosen as a Low/Standard/High preset, or Advanced
   (custom, super admin or staff with Calibrate). Never per individual metric. Every engine metric is shown on the case page with its fixed threshold (DEC-105).
   "Face detection confidence" = the engine's fixed > 90 value, never configurable. Risk for W4/W5 only (DEC-107): four
@@ -58,10 +58,10 @@ UAT scenarios: `docs/SCENARIOS.md`.
   PROCESSING. Retries used up → the last attempt decides. W4/W5: APPROVED also requires risk pass, else PENDING_REVIEW.
 - "Retries allowed" is per phase (DEC-108): Document (OCR), Selfie (W1), Liveness; default 3 each. A submitted attempt
   that fails for any reason in that phase uses one; retakes before submitting are free. Documents / W1 selfies that still
-  fail when retries are used up → UNSUCCESSFUL (DEC-112). Tokens = every submission: document, W1 selfie, liveness (OQ-35). Retries keep the same referenceNo.
-- PROCESSING records are read-only. No reviewer reopen, no Request Resubmission; a REJECTED or UNSUCCESSFUL case continues
-  only when the same Reference ID starts a new session after its cooldown (DEC-113; cooldowns DEC-26: after Rejected, and
-  after Unsuccessful, default 0). Reasons come from the project's
+  fail when retries are used up → UNSUCCESSFUL (DEC-112). Tokens = every submission: document, W1 selfie, liveness (OQ-35). Retries stay on the same verification.
+- PROCESSING records are read-only. No reviewer reopen, no Request Resubmission; decisions are final. **One verification =
+  one workflow execution** (DEC-113): after a REJECTED or UNSUCCESSFUL one and its cooldown (DEC-26: after Rejected, and after
+  Unsuccessful, default 0), the same Reference ID starts a NEW verification (new Verification ID); earlier ones never change. Reasons come from the project's
   decision reasons (DEC-106), not the engine conditions (DEC-35): Reject one or more, Approve exactly one; note optional
   unless the reason requires it (Other).
 - Claim is NOT a status: `claimedBy` / `claimedAt` / `claimExpiresAt`. One owner, per-project timeout, ends only by

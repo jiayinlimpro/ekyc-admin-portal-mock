@@ -14,9 +14,11 @@ Liveness; up to 4 submissions each, DEC-108). A result below approve sends the u
 submission decides (DEC-15, DEC-16); a document, or a W1 selfie when none was usable, that still fails ends **Unsuccessful**
 (DEC-112).
 
-A Rejected or Unsuccessful case continues when the same Reference ID comes back after its cooldown: a new **session** on the same
-case (DEC-113). Cooldowns are per flow: after Rejected and after Unsuccessful, default 0 (DEC-26). The mock has no button for it:
-S30–S32 are the continued cases, S34 and S35 the same Reference ID in two projects, and the refusals (cooldown, case still in progress) are rules in `caseSessions.ts`.
+One verification is one workflow execution: its retries are its attempts. When the same Reference ID comes back after a
+Rejected or Unsuccessful verification and its cooldown, the new session is a **new verification** with its own Verification ID;
+the earlier one keeps its status (DEC-113). Cooldowns are per flow: after Rejected and after Unsuccessful, default 0 (DEC-26).
+The mock has no button for it: S30–S32 are Reference IDs with several verifications (search the Reference ID to see them all),
+S34 and S35 the same Reference ID in two projects, and the refusals (cooldown, still in progress) are rules in `caseSessions.ts`.
 
 Claim-timed scenarios (S07, S08, S09) and cooldowns (S18, S33) are relative to the moment the data was seeded. Use **Reset
 demo data** before a UAT run.
@@ -88,12 +90,12 @@ Settings, dashboards) open after **Go to project** on a project card.
 | S27 | KYC-260901-900027 | Vantage Default › Standard onboarding (W1) | 4 selfies submitted, each failed the quality check (the last: sharpness 11.5); none compared | UNSUCCESSFUL · SYSTEM, "No valid face in Selfie detected (Retry Not Allowed)"; Attempts lists 4 rejected selfies; 5 tokens (1 document, 4 selfies) (DEC-112) |
 | S28 | KYC-260901-900028 | Atoz SME app › SME director check (W3) | 3 MyKad images failed; the 4th still has no readable Address | UNSUCCESSFUL · SYSTEM, "Address field not detected (Retry Not Allowed)" (DEC-112) |
 | S29 | KYC-260901-900029 | Vantage Default › Standard onboarding (W1, Advanced face match 82/93) | Face match 70.0 → 72.5 → 75.0, then a blurry 4th selfie (sharpness 9.0) | REJECTED · SYSTEM, "ID face and Selfie face do not match (Retry Not Allowed)", not Unsuccessful: once a selfie was compared, the last face match decides (DEC-112) |
-| S30 | KYC-260901-900030 | Atoz Default › Malaysian onboarding (W4) | Same Reference ID, 3 sessions: the 4th ID image too small (yesterday, W4-R1), then liveness below Auto-Reject (W4-R1), then both checks pass today (W4-R2) | APPROVED · SYSTEM; Sessions lists Unsuccessful, Rejected, Approved (current) with their rules and tokens; Billing has 3 lines; Audit Log has 2 `CASE_RESUMED` (DEC-113, DEC-60) |
-| S31 | KYC-260901-900031 | Atoz Default › Foreigner onboarding (W4) | Rejected ~4 h ago (face match below 90); came back 30 min ago, after the 120-min Cooldown after Rejected | PROCESSING (session 2, liveness retry pending); session 1 Rejected in Sessions (DEC-113, DEC-26) |
-| S32 | KYC-260901-900032 | Atoz Default › Premium accounts (W5), was Malaysian onboarding | Ali rejected it 70 min ago ("Face doesn’t match ID"); the same Reference ID came back on Premium accounts | PENDING_REVIEW (session 2; face match in High's review band); the case moved flow; session 1 shows Rejected by Ali Bin Ahmad; `CASE_RESUMED` names the flow move (DEC-113) |
+| S30 | KYC-260901-900030 | Atoz Default › Malaysian onboarding (W4) | Same Reference ID, 3 verifications: the 4th ID image too small (yesterday, W4-R1), then liveness below Auto-Reject (W4-R1), then both checks pass today (W4-R2) | Searching the Reference ID lists 3 rows, each with its own Verification ID: UNSUCCESSFUL, REJECTED, APPROVED (all SYSTEM); the earlier two keep their status; Billing has 3 lines (4 document tokens on the first); the scenario link opens the 3rd (DEC-113, DEC-60) |
+| S31 | KYC-260901-900031 | Atoz Default › Foreigner onboarding (W4) | Rejected ~4 h ago (face match below 90); came back 30 min ago, after the 120-min Cooldown after Rejected | A 2nd verification, PROCESSING (liveness retry pending); the 1st stays REJECTED with its own Verification ID (DEC-113, DEC-26) |
+| S32 | KYC-260901-900032 | Atoz Default › Premium accounts (W5); the 1st on Malaysian onboarding | Ali rejected it 70 min ago ("Face doesn’t match ID"); the same Reference ID came back on Premium accounts | A 2nd verification on Premium accounts, PENDING_REVIEW (face match in High's review band); the 1st stays REJECTED by Ali Bin Ahmad on Malaysian onboarding (DEC-113) |
 | S33 | KYC-260901-900033 | Atoz Default › Foreigner onboarding (W4) | The 4th passport image still 300 × 240, 17 min ago | UNSUCCESSFUL · SYSTEM; Cooldown after Unsuccessful 30 min: "New session allowed from …" 13 min from seeding (DEC-26, DEC-112) |
-| S34 | KYC-260901-900034 | Atoz Default › Malaysian onboarding (W4) | The merchant also sent this Reference ID to SME app (S35); here liveness stayed below Auto-Reject | REJECTED · SYSTEM. Its own Verification ID; the header search in Default opens this case (DEC-113) |
-| S35 | KYC-260901-900034 | Atoz SME app › SME director check (W3) | Same Reference ID as S34, 20 min ago; SME app had no case for it | APPROVED · SYSTEM: a separate case with its own Verification ID; Default's rejection and cooldown don't apply (projects are isolated, DEC-113) |
+| S34 | KYC-260901-900034 | Atoz Default › Malaysian onboarding (W4) | The merchant also sent this Reference ID to SME app (S35); here liveness stayed below Auto-Reject | REJECTED · SYSTEM. Its own Verification ID; the header search in Default opens this verification (DEC-113) |
+| S35 | KYC-260901-900034 | Atoz SME app › SME director check (W3) | Same Reference ID as S34, 20 min ago; SME app had no case for it | APPROVED · SYSTEM: a separate verification with its own Verification ID; Default's rejection and cooldown don't apply (projects are isolated, DEC-113) |
 | S21 | KYC-260901-900021 | Atoz Default › Malaysian onboarding (W4) | Face match 86.0 → 87.5 → 88.0 → 89.2; face search finds an existing user (97.6) | PENDING_REVIEW for the face match only; "Existing user found" is shown for information and changes nothing (DEC-105) |
 
 ## Flow settings scenarios (DEC-118)

@@ -55,7 +55,7 @@ server-side**. The tests (Given/When/Then names) are a shared spec; port or mirr
 - `telemetry.ts`: engine thresholds and the metric rows shown on the case page (DEC-105); the duplicate-user result is never an input to `checkRules`.
 - `claimRules.ts`: claim, cancel, expiry, overlay enablement, save-time ownership check, decisions (DEC-31).
 - `flowSettings.ts`, `flowRules.ts`, `thresholds.ts`: presets / Advanced, validation, revisions, lifecycle, cooldowns (after Rejected, after Unsuccessful: `cooldownFor`).
-- `caseSessions.ts`: a returning Reference ID (DEC-113). `decideSessionStart` = new case / continue / refused (flow not active, in progress, in review, approved, cooldown with `allowedFrom`); `continueCase` moves the ended session into `Verification.sessions` (status, reason, by, tokens, attempts) and resets the case to PROCESSING by SYSTEM; audit `CASE_RESUMED`. Billing has one line per session (`dashboards.billingLines`).
+- `caseSessions.ts`: a returning Reference ID (DEC-113). One verification = one workflow execution; ended verifications never change. `latestVerification` finds the Reference ID's latest verification in the project; `decideSessionStart` = new verification (new Verification ID) / refused (flow not active, in progress, in review, approved, cooldown with `allowedFrom`). No audit event for it. Billing has one line per verification (`dashboards.billingLine`).
 - `registryRules.ts`, `projectSettings.ts`, `conditions.ts`: registry statuses and who may choose a version (`selectableForNewFlow`, DEC-56), settings validation, reason catalogue.
 - `dashboards.ts`: KPI definitions (Auto-Clear = SYSTEM approvals; retries = submissions after the first in every phase; tokens =
   document + W1 selfie + liveness submissions, DEC-60 / OQ-35).

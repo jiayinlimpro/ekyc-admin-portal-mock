@@ -70,8 +70,9 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
     check and was compared with the ID, the last face match score decides (`REJECTED` / `PENDING_REVIEW`), even when the
     last selfie then failed its quality check. So a deliberately blurry last selfie can't turn a face mismatch into
     `UNSUCCESSFUL` (and its shorter cooldown). [PO 2026-11-22]
-  - Never claimed or decided by a reviewer (no decision buttons), like `REJECTED`. It ends only when the same Reference ID
-    starts a new session after the Unsuccessful cooldown (DEC-26, DEC-113).
+  - Never claimed or decided by a reviewer (no decision buttons), like `REJECTED`. It is final: after the Unsuccessful
+    cooldown the same Reference ID may start a **new verification** (DEC-26, DEC-113; changed 2026-12-23, was "it ends only
+    when the same Reference ID starts a new session").
   - Tokens: every submission is charged as before (DEC-60).
   - Webhook: `UNSUCCESSFUL` is sent like the other final statuses (DEC-55).
   - Reports count it **on its own** (its own count and colour), never inside Rejected. It is an ended session that did not
@@ -133,7 +134,9 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
   e.g. "ID image smaller than 320x320 (Retry Not Allowed)" (DEC-108). **(changed 2026-11-22)** That case is now `UNSUCCESSFUL`,
   not `REJECTED` (DEC-112). [PO 2026-11-22]
 - **DEC-17** Retries keep the same case (Verification ID and Reference ID, DEC-114); each retry is appended to `attempts[]`, never a new record.
-  **(extended 2026-11-22)** A new session with the same Reference ID also continues the same case (DEC-113).
+  **(extended 2026-11-22, changed 2026-12-23)** Retries belong to one verification, i.e. one workflow execution. A new
+  session with the same Reference ID, after the earlier one ended, is a **new verification** with a new Verification ID,
+  not part of the earlier one (DEC-113). [PO 2026-12-23]
 - **DEC-18** **(changed again by DEC-108)** "**Retries allowed**" is set **per phase** per flow, not per check: the number of
   retries after the first submission. Default 3 = up to 4 submissions. Range is OQ-03. [PO 2026-10-20][FRS][PO 2026-10-27]
 - **DEC-108** **(new)** Retries per phase [PO 2026-10-27]. Each phase that sends something to the engine has its own
@@ -161,38 +164,46 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
     Unsuccessful cooldown and a face mismatch (`REJECTED`) the Rejected one. Liveness never ends in `UNSUCCESSFUL`. A reviewer's reject
     uses the Rejected cooldown.
   - The same end user is the **same Reference ID** of the same merchant (DEC-113; answers OQ-22). Until the cooldown ends a
-    new session with that Reference ID is refused; after it, the session continues the same case. The cooldown that
-    applies is the one in the configuration revision of the session that ended. Verification Detail shows "New session
-    allowed from …" on `REJECTED` and `UNSUCCESSFUL` cases while a cooldown runs. [PO 2026-11-22]
-- **DEC-113** **(new)** **One case per end user: a returning Reference ID continues the same case** [PO 2026-11-22].
-  - The **Reference ID** (the merchant's own ID for the end user, DEC-97) identifies the end user **within a project**,
-    whatever document they scan: a case is found by merchant + project + Reference ID (**changed 2026-11-22**, was "unique
-    per merchant"; answers OQ-17 and OQ-37). The merchant chooses the value and we can't control it, so the same Reference
-    ID may appear in several projects of a merchant; each project then has its own case with its own **Verification ID**
-    (DEC-114), our unique key. Cases are only ever shown inside their project (DEC-109), so they never mix.
-  - A create-session request with a Reference ID whose case is `REJECTED` or `UNSUCCESSFUL`, once its cooldown has ended
-    (DEC-26), starts a **new session on the same case** (same Verification ID, DEC-114): the status goes back to `PROCESSING`
-    (`lastUpdatedBy` SYSTEM), every phase's retries start again, the earlier sessions and their attempts stay in the case's
-    history, and every submission costs a token as before (DEC-60).
-  - This includes a case a reviewer rejected: the earlier decision stays in the case's history and the Audit Log.
-  - **Another flow in the same project** (a key of another flow, DEC-117; was "another Flow ID"): the case moves to that
-    flow (it must be Active, DEC-95) and the new session uses its current revision.
-  - **A flow in another project:** that project's own case for the Reference ID is used: none yet → a **new case** (new
-    Verification ID) at once; one exists → the rules above apply to it. Projects are isolated: a case, its status and its
-    cooldown in one project never affect another [PO 2026-11-22; answers OQ-37].
-  - The same Reference ID while the case is `PROCESSING`, `PENDING_REVIEW` or `APPROVED` is refused (OQ-38; not expected).
-  - Audit: `CASE_RESUMED` (SYSTEM) with the previous status, the session number and the flow (old → new when it moved).
-  - No webhook for the return to `PROCESSING` (DEC-55 never sends it); the next delivery is the new session's result.
-  - Reports count a case once, by its current status, on the day the case was first created; tokens are counted per
-    submission, whichever session (DEC-60: one billing line per session).
-  - The case page shows the case's sessions: when each started, its flow and revision, and how it ended (status, reason,
-    by whom). Shown when the case has more than one session; the attempts of an earlier session are listed under it.
-  - **Record** [PO 2026-11-22]: the case keeps a `sessions` list, oldest first, the last one current. The case's own
-    fields (flow, revision, scores, attempts, telemetry, status) always describe the **current** session; an ended session
-    keeps how it ended (`REJECTED` or `UNSUCCESSFUL`, reason, time, `lastUpdatedBy`), its tokens and its attempts.
-  - When a create-session request arrives: no case in the project → a new case; `REJECTED` or `UNSUCCESSFUL` and no cooldown
-    running → a new session on the case; in cooldown → refused with "New session allowed from …"; `PROCESSING`,
-    `PENDING_REVIEW` or `APPROVED` → refused (OQ-38). The flow must be Active (DEC-95).
+    new session with that Reference ID is refused; after it, the session is a **new verification** (DEC-113; changed
+    2026-12-23, was "continues the same case"). The cooldown that applies is the one in the configuration revision of the
+    verification that ended. Verification Detail shows "New session allowed from …" on `REJECTED` and `UNSUCCESSFUL`
+    verifications while a cooldown runs. [PO 2026-11-22][PO 2026-12-23]
+- **DEC-113** **(changed 2026-12-23)** **One verification per workflow execution** [PO 2026-12-23]. Was (2026-11-22) "one
+  case per end user: a returning Reference ID continues the same case", with sessions on the case (see Superseded).
+  Industry: Persona (a new inquiry, linked to an Account by Reference ID), Entrust / Onfido (a new workflow run on the same
+  applicant), Jumio (a new workflow execution / transaction on the account) and Veriff (a new session after a decline) all
+  give a returning end user a new record; Sumsub keeps one applicant.
+  - A **verification** (Verification ID, DEC-114) is **one workflow execution**, started by a create-session request. Its
+    retries (DEC-108) belong to it: each attempt is added to the same verification (DEC-17), and the status stays
+    `PROCESSING` until the execution ends.
+  - It ends as `APPROVED`, `REJECTED`, `UNSUCCESSFUL` or `PENDING_REVIEW`; a `PENDING_REVIEW` one ends when the reviewer
+    decides. An ended verification **never changes again**: its status, decision, reasons and attempts stay as they are
+    (DEC-32).
+  - The **Reference ID** (the merchant's own ID for the end user, DEC-97) links an end user's verifications **within a
+    project**, whatever document they scan (answers OQ-17 and OQ-37). The merchant chooses the value and we can't control
+    it, so it may repeat: in the same project (a returning end user) and across projects. The Verification ID is our unique
+    key. Verifications are only ever shown inside their project (DEC-109), so projects never mix.
+  - A create-session request is checked against the **latest verification of that Reference ID in the project** (the one
+    created last):
+    - none → a new verification;
+    - `REJECTED` or `UNSUCCESSFUL` and its cooldown has ended (DEC-26) → a **new verification** (new Verification ID) on
+      the flow of the request's key (DEC-117; it must be Active, DEC-95), with its current revision and fresh retries;
+    - cooldown still running → refused with "New session allowed from …";
+    - `PROCESSING`, `PENDING_REVIEW` or `APPROVED` → refused (OQ-38; not expected).
+  - Nothing happens when a cooldown ends: a new verification starts only when the merchant sends a create-session request.
+  - **A flow in another project:** only that project's verifications count. Projects are isolated: a verification, its
+    status and its cooldown in one project never affect another [PO 2026-11-22; answers OQ-37].
+  - Verifications list: one row per verification, so a returning end user has a row per verification, with the same
+    Reference ID. There is no "other verifications" section on the case page: the earlier ones are found by searching the
+    Reference ID (the list filter; the header search, DEC-114) [PO 2026-12-23].
+  - Audit: no event of its own (the engine starts it; `CASE_RESUMED` removed). A reviewer's earlier decision stays on the
+    earlier verification and in the Audit Log.
+  - Webhooks: one final result per `verificationId` (DEC-55); the merchant links a returning end user's verifications by
+    `referenceId`.
+  - Reports count each verification on the day it was created, by its status. Billing: one line per verification
+    (DEC-60).
+  - The duplicate-user check (DEC-105, information only) may find the same person's earlier verification as an "existing
+    user".
 
 ## Claim
 - **DEC-20** Claim is **not** a status. It is stored as `claimedBy`, `claimedAt`, `claimExpiresAt`.
@@ -215,6 +226,8 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
 - **DEC-32** Decisions are final: no reopen, no "Request Resubmission". **(changed 2026-11-22)** A reviewer still never
   reopens a case and there is still no "Request Resubmission"; but a `REJECTED` (or `UNSUCCESSFUL`) case continues when the same
   Reference ID starts a new session after its cooldown (DEC-113). [PO 2026-11-22]
+  **(changed 2026-12-23)** Decisions are final again: a `REJECTED` or `UNSUCCESSFUL` verification never changes. After its
+  cooldown, the same Reference ID may start a **new verification** (DEC-113). [PO 2026-12-23]
 - **DEC-33** `PROCESSING` records are read-only.
 - **DEC-35** Condition catalogue. **(new)** [PO 2026-10-20] Used for the reason banner on Verification Detail
   (`PENDING_REVIEW` / `REJECTED` / `UNSUCCESSFUL`) and the Top-5 failure reasons charts. They are produced by the engine and fixed; a
@@ -282,7 +295,8 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
 - **DEC-42** **(changed)** Every mutation writes an audit entry (actor or SYSTEM, role, project, event, target, old and new
   value, IP). Event actions:
   - Cases: `SENSITIVE_PII_VIEW`, `CASE_CLAIMED`, `CASE_RELEASED`, `CASE_CLAIM_EXPIRED`, `CASE_DECISION_APPROVED`,
-    `CASE_DECISION_REJECTED`, `CASE_DECISION_BLOCKED`, `CASE_RESUMED` (SYSTEM: a returning Reference ID, DEC-113)
+    `CASE_DECISION_REJECTED`, `CASE_DECISION_BLOCKED` (`CASE_RESUMED` removed 2026-12-23: a returning Reference ID is a new
+    verification, DEC-113)
   - Flows: `FLOW_CREATED`, `FLOW_ACTIVATED`, `FLOW_RETIRED`, `FLOW_SETTING_CHANGED` (`FLOW_DEFAULT_CHANGED` removed with the default flow, DEC-94)
   - Projects: `PROJECT_CREATED`, `PROJECT_RENAMED`, `PROJECT_ARCHIVED`, `PROJECT_SETTING_CHANGED`
   - Integration: `API_KEY_CREATED`, `API_KEY_ROTATED`, `API_KEY_REVOKED`, `WEBHOOK_CHANGED`
@@ -588,6 +602,8 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
   **(changed 2026-11-22)** A case that continued (DEC-113) has **one billing line per session**, in the month the session
   started, with that session's flow, version, tokens and how it ended ("Verification Status" = the session's result; the
   current session shows the case's status) [PO 2026-11-22].
+  **(changed 2026-12-23)** **One billing line per verification** (one workflow execution, DEC-113), in the month it was
+  created; a returning end user's new verification is its own line. No "Session" column. [PO 2026-12-23]
 
 ## Roles and access
 - **DEC-70** **(changed again; scopes and the role list superseded by DEC-104)** Users and roles follow the [FRS] User Management method, extended with **scoped role
@@ -934,15 +950,17 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
   - **Reference ID** is the **merchant's own reference** for the end user, sent when the session is created. It is stored
     alongside the Verification ID, searchable, shown in the list, and never used as the key; case URLs and webhooks use the
     Verification ID (DEC-114).
-    **(changed 2026-11-22)** It identifies the end user **within a project**: a returning Reference ID continues that
-    project's case (DEC-113; answers OQ-17). The value is the merchant's and may repeat across projects; the Verification ID
-    is our unique key (DEC-114).
+    **(changed 2026-11-22)** It identifies the end user **within a project** (DEC-113; answers OQ-17). The value is the
+    merchant's and may repeat across projects; the Verification ID is our unique key (DEC-114).
+    **(changed 2026-12-23)** A returning Reference ID starts a new verification (DEC-113), so the value also repeats within a
+    project: it links an end user's verifications there.
 - **DEC-114** **(new)** **Verification ID and Reference ID** [PO 2026-11-22]. The industry keeps two identifiers apart and
   names its own after the object: Persona *Inquiry ID* / *Reference ID*, Sumsub *Applicant ID* / *External user ID*, Jumio
   *Workflow Execution ID*, *Account ID* / *Customer Internal Reference*, *User Reference*, Veriff *Session ID* / *vendorData*,
   Stripe *VerificationSession ID* / *client_reference_id*; both are searchable, and an exact object ID opens the record
   (Persona Omnisearch, Stripe). Ours:
-  - **Verification ID**: our own unique ID of a case, `vrf_` + cuid2 (24 characters), e.g. `vrf_tz4a98xxat96iws9zmbrgj3a`.
+  - **Verification ID**: our own unique ID of a verification, i.e. one workflow execution (DEC-113; changed 2026-12-23, was
+    "of a case"), `vrf_` + cuid2 (24 characters), e.g. `vrf_tz4a98xxat96iws9zmbrgj3a`.
     It is the key in URLs, the API, webhooks (`verificationId`), audit and billing. It replaces the "case ID" and the `ver_`
     prefix. API / code field `verificationId`.
   - **Reference ID**: the merchant's own ID for the end user (DEC-97, DEC-113). API / code field `referenceId` (was
@@ -952,7 +970,9 @@ Rules changed on 2026-10-20 (Projects & Flows restructure) are marked **(changed
   - Verifications list: first column **Verification ID** (opens the case, pinned), then a **Reference ID** column
     (changed 2026-11-24: they had shared one cell). Neither sorts (DEC-100). Filters: **Verification ID** (exact) and
     **Reference ID**.
-  - Header search: an exact Verification ID opens the case; anything else is looked up as a Reference ID.
+  - Header search: an exact Verification ID opens the case; anything else is looked up as a Reference ID in the header's
+    project: one verification opens it, several open the Verifications list filtered by that Reference ID (DEC-113, changed
+    2026-12-23).
   - Case page: the heading is the Verification ID (copy), the Reference ID (copy) beside it; the browser tab and breadcrumb
     show the Verification ID.
   - Billing and Audit Log: Verification ID (opens the case) and Reference ID, each its own column on screen (changed
@@ -1072,9 +1092,9 @@ These keep the mock runnable. They are not signed-off requirements; change them 
   - Flows List / Flow Detail: members without the manage-flows right get "No access"; outside the project, "not found".
   - Users and Access: nobody changes their own access; Merchant Owners are not changed there; only Platform Admin or the
     Merchant Owner deactivates (account-wide). Becoming Viewer also releases the user's claims in that project.
-  - Continuing a case (DEC-113) has no button in the mock [PO 2026-11-22]: the mock has no API, so its rules live in the
-    domain (`caseSessions.ts`, with tests) and the demo data holds a record for every status and situation, including
-    continued cases, for reference (docs/SCENARIOS.md).
+  - Starting a new verification for a returning Reference ID (DEC-113) has no button in the mock [PO 2026-11-22]: the mock
+    has no API, so its rules live in the domain (`caseSessions.ts`, with tests) and the demo data holds a record for every
+    status and situation, including Reference IDs with several verifications (S30–S32), for reference (docs/SCENARIOS.md).
   - Dashboards count sessions by `createdAt`; pass rate = Approved / (Approved + Rejected + Unsuccessful) (DEC-112); drop-off = sessions still
     Processing, by the last phase reached.
 
@@ -1106,7 +1126,8 @@ These keep the mock runnable. They are not signed-off requirements; change them 
 | DEC-58 / DEC-56 | Workflow codes `V1`, `V3`, `V4`, `V5`, `V6` (`V<number>`); revisions `V4-R2` | `W1` … `W6` (`W<number>`); revisions `W4-R2` (DEC-116) [PO 2026-11-24] |
 | DEC-56 / DEC-58 (FRS Registry Notes B) | Register / edit: description, onboarding phase checkboxes, face match method, "Email required", configurable thresholds, "Risk minimums set per flow", sandbox and production state machine ARNs, release notes | Code + Name + Definition (JSON); the portal reads steps and tunables from the JSON (DEC-115) [PO 2026-11-24] |
 | DEC-26 / OQ-22 | One cooldown, after a rejection; same end user = same ID document number | Cooldown after Rejected + cooldown after Unsuccessful; same end user = same Reference ID (DEC-26, DEC-113) |
-| DEC-32 | Decisions are final; a returning end user gets a new case | No reviewer reopen; a returning Reference ID continues its `REJECTED` or `UNSUCCESSFUL` case after the cooldown (DEC-113) |
+| DEC-32 | Decisions are final; a returning end user gets a new case | No reviewer reopen; a returning Reference ID continues its `REJECTED` or `UNSUCCESSFUL` case after the cooldown (DEC-113); **changed again 2026-12-23**: decisions are final, a returning Reference ID starts a new verification |
+| DEC-113 / DEC-17 / DEC-60 (2026-11-22) | One case per end user: a returning Reference ID continues the same case (same Verification ID, back to `PROCESSING`); `sessions` on the case, Sessions section on the case page, `CASE_RESUMED`, one billing line per session, reports count a case once | One verification per workflow execution: a new Verification ID per session; earlier ones never change; no Sessions section, no `CASE_RESUMED`; one billing line per verification (DEC-113) [PO 2026-12-23] |
 | DEC-97 / OQ-17 | Reference ID uniqueness open (mock: per project) | Identifies the end user within a project; may repeat across projects; Verification ID is the unique key (DEC-113, DEC-114) |
 
 ## Conflict register (old FRS / Axure → latest decision)
