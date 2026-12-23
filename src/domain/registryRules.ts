@@ -1,21 +1,12 @@
-// Workflow Registry rules (DEC-56, DEC-57, DEC-58, DEC-115).
+// Workflow Registry rules (DEC-56, DEC-57, DEC-58, DEC-115, DEC-119).
 // The registry is a record only: nothing here builds, deploys or calls the backend workflow. The workflow decides what
-// runs; the portal reads the version's workflow JSON (DEC-115) and pushes the flow's tunable settings.
-import { CHECKS, type Check, type FaceMatchMethod, type OnboardingPhase, type RegistryEntry, type RegistryStatus, type RuleError, type WorkflowCode } from './types'
+// runs; the portal reads each workflow definition from Ballerine (DEC-119) and pushes the flow's tunable settings.
+import { CHECKS, type Check, type FaceMatchMethod, type OnboardingPhase, type RegistryEntry, type RegistryStatus, type RuleError, type SettingChange, type WorkflowCode } from './types'
 
 export const CODE_PATTERN = /^W[0-9]{1,3}$/
 
-/** REQ: DEC-115 — Register / Edit: the code, a name and the workflow JSON; Merchant access while Limited release (DEC-56). */
-export interface RegistryInput {
-  code: string
-  name: string
-  definition: string
-  accessMerchantIds: string[]
-  reason?: string // REQ: DEC-115 — required when the definition of a version that flows use changes
-}
-
-/** What the portal reads from a workflow JSON (DEC-115). */
-export type WorkflowDefinition = Pick<RegistryEntry, 'phases' | 'faceMatchMethod' | 'configurableChecks' | 'riskMinimumsPerFlow'>
+/** What the portal reads from a workflow JSON (DEC-115, DEC-119): the code and name, the steps and what flows can tune. */
+export type WorkflowDefinition = Pick<RegistryEntry, 'code' | 'name' | 'phases' | 'faceMatchMethod' | 'configurableChecks' | 'riskMinimumsPerFlow'>
 
 // REQ: DEC-115 / OQ-39 — the step and tunable names in the workflow JSON (draft contract with engineering).
 export const DEFINITION_STEPS: Record<string, OnboardingPhase> = { DOCUMENT: 'ID_CAPTURE', SELFIE: 'SELFIE_CAPTURE', LIVENESS: 'LIVENESS_CHECK', RISK: 'RISK_ASSESSMENT' }
@@ -43,12 +34,12 @@ const list = (xs: readonly string[]) => xs.join(', ')
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')
 
 /**
- * REQ: DEC-115 / OQ-39 — reads a workflow JSON for version `code`: `workflowCode`, `steps` and `tunable`. Other keys are
- * kept and not read. The face match method is not entered: a version with SELFIE matches ID vs selfie.
+ * REQ: DEC-115 / DEC-119 / OQ-39 — reads a workflow JSON from Ballerine: `workflowCode`, `name`, `steps` and `tunable`.
+ * Other keys are kept and not read. The face match method is not entered: a version with SELFIE matches ID vs selfie.
  */
-export function readDefinition(json: string, code: string): { definition?: WorkflowDefinition; errors: RuleError[] } {
+export function readDefinition(json: string): { definition?: WorkflowDefinition; errors: RuleError[] } {
   const fail = (message: string) => ({ errors: [{ field: 'definition', message }] })
-  if (!json.trim()) return fail('Paste the definition (JSON).')
+  if (!json.trim()) return fail('The definition is empty.')
   let raw: unknown
   try {
     raw = JSON.parse(json)
@@ -58,7 +49,9 @@ export function readDefinition(json: string, code: string): { definition?: Workf
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail('The definition must be a JSON object, e.g. { "workflowCode": "W7", … }.')
   const o = raw as Record<string, unknown>
   if (typeof o.workflowCode !== 'string' || !o.workflowCode.trim()) return fail('The JSON has no "workflowCode".')
-  if (code.trim() && o.workflowCode.trim() !== code.trim()) return fail(`This JSON is for ${o.workflowCode.trim()}, not ${code.trim()}.`)
+  const code = o.workflowCode.trim()
+  if (!CODE_PATTERN.test(code)) return fail('"workflowCode" must follow the format W<number>, e.g., W5.') // DEC-116
+  if (typeof o.name !== 'string' || !o.name.trim()) return fail('The JSON has no "name".')
   const steps = o.steps
   if (!strings(steps) || steps.length === 0) return fail('The JSON needs "steps": a list such as ["DOCUMENT", "LIVENESS"].')
   const unknownStep = steps.find((x) => !(x in DEFINITION_STEPS))
@@ -76,7 +69,7 @@ export function readDefinition(json: string, code: string): { definition?: Workf
   if (tunable.includes('RISK_MINIMUMS') && !steps.includes('RISK')) return fail('RISK_MINIMUMS needs the RISK step.')
   const phases = steps.map((x) => DEFINITION_STEPS[x])
   const faceMatchMethod: FaceMatchMethod = phases.includes('SELFIE_CAPTURE') ? 'ID_VS_SELFIE' : 'ID_VS_LIVENESS'
-  return { definition: { phases, faceMatchMethod, configurableChecks: checks, riskMinimumsPerFlow: tunable.includes('RISK_MINIMUMS') }, errors: [] }
+  return { definition: { code, name: o.name.trim(), phases, faceMatchMethod, configurableChecks: checks, riskMinimumsPerFlow: tunable.includes('RISK_MINIMUMS') }, errors: [] }
 }
 
 /** The JSON as stored: pretty-printed, so the same content always compares equal. Unparseable text is kept as typed. */
@@ -88,26 +81,53 @@ export function normaliseDefinition(json: string): string {
   }
 }
 
-/** Register and edit rules (FRS code rules, DEC-115). `existingCodes` excludes the entry being edited. */
-export function validateRegistryInput(input: RegistryInput, existingCodes: readonly WorkflowCode[]): RuleError[] {
-  const errors: RuleError[] = []
-  const code = input.code.trim()
-  if (!code) errors.push({ field: 'code', message: 'Workflow code is required' })
-  else if (!CODE_PATTERN.test(code)) errors.push({ field: 'code', message: 'Workflow code must follow the format W<number>, e.g., W5' })
-  else if (existingCodes.includes(code)) errors.push({ field: 'code', message: 'Workflow code already exists' }) // never reused
-  if (!input.name.trim()) errors.push({ field: 'name', message: 'Workflow name cannot be empty' })
-  errors.push(...readDefinition(input.definition, CODE_PATTERN.test(code) ? code : '').errors)
-  return errors
+const compact = (json: string) => JSON.stringify(JSON.parse(json))
+
+/** The result of reading Ballerine: the registry afterwards, the versions it added, and what changed in the others. */
+export interface RegistrySync {
+  registry: RegistryEntry[]
+  added: RegistryEntry[]
+  changed: { code: WorkflowCode; changes: SettingChange[] }[]
 }
 
-/** REQ: DEC-115 — the definition stays editable at every status; changing it for a version flows use needs a reason. */
-export function definitionChangeError(flowsUsing: number, changed: boolean, reason: string | undefined): string | undefined {
-  if (changed && flowsUsing > 0 && !reason?.trim()) return `Reason for change is required: ${flowsUsing} flow(s) use this version.`
-  return undefined
+/**
+ * REQ: DEC-119 — the registry follows Ballerine. A new definition becomes a new version in Draft (nobody can build on it
+ * until its status changes); a changed definition replaces the stored JSON and what the portal read from it. Status,
+ * default and Merchant access are portal settings and stay. Not handled (the backend prevents them): a definition the
+ * portal cannot read is skipped, and a version whose definition is gone stays as it was.
+ */
+export function syncWithBallerine(entries: readonly RegistryEntry[], definitions: readonly string[], at: string, newEntryId: () => string): RegistrySync {
+  const registry = [...entries]
+  const added: RegistryEntry[] = []
+  const changed: RegistrySync['changed'] = []
+  for (const json of definitions) {
+    const read = readDefinition(json).definition
+    if (!read) continue
+    const definition = normaliseDefinition(json)
+    const i = registry.findIndex((e) => e.code === read.code)
+    if (i < 0) {
+      const entry: RegistryEntry = { entryId: newEntryId(), ...read, definition, accessMerchantIds: [], status: 'DRAFT', isDefault: false, registeredAt: at, registeredBy: 'SYSTEM', updatedAt: at, updatedBy: 'SYSTEM' }
+      registry.push(entry)
+      added.push(entry)
+      continue
+    }
+    const e = registry[i]
+    const changes: SettingChange[] = []
+    if (e.name !== read.name) changes.push({ field: 'name', from: e.name, to: read.name })
+    if (e.definition !== definition) changes.push({ field: 'definition', from: compact(e.definition), to: compact(definition) })
+    if (!changes.length) continue
+    registry[i] = { ...e, ...read, definition, updatedAt: at, updatedBy: 'SYSTEM' }
+    changed.push({ code: e.code, changes })
+  }
+  return { registry, added, changed }
 }
 
-// REQ: DEC-56 / DEC-57 / DEC-115 — no lifecycle: any status, with a reason. The default stays Active. (No state machine
-// references any more: the workflow JSON is required at registration.)
+/** REQ: DEC-56 / DEC-119 — Merchant access is set only while the version is in Limited release. */
+export function merchantAccessError(e: Pick<RegistryEntry, 'status'>): string | undefined {
+  return e.status === 'LIMITED_RELEASE' ? undefined : 'Merchant access applies only while the version is in Limited release.'
+}
+
+// REQ: DEC-56 / DEC-57 — no lifecycle: any status, with a reason. The default stays Active.
 export function statusChangeError(e: Pick<RegistryEntry, 'status' | 'isDefault'>, to: RegistryStatus, reason: string): string | undefined {
   if (e.status === to) return 'This version already has that status.'
   if (!reason.trim()) return 'Reason for change is required.'

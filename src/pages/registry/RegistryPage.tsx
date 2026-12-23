@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
-import { AlertTriangle, ArrowRightLeft, MoreVertical, Pencil, Plus, Star } from 'lucide-react'
+import { ArrowRightLeft, Building2, MoreVertical, Star } from 'lucide-react'
 import { toast } from 'sonner'
 import { FormField } from '@/components/common/FormField'
 import { NativeSelect } from '@/components/common/NativeSelect'
@@ -9,14 +9,12 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { CopyButton } from '@/components/common/CopyId'
-import { normaliseDefinition, readDefinition, setDefaultError, type RegistryInput } from '@/domain/registryRules'
+import { merchantAccessError, setDefaultError } from '@/domain/registryRules'
 import { REGISTRY_STATUSES, type RegistryStatus } from '@/domain/types'
 import { errorMessage, useLoad } from '@/hooks/useLoad'
 import { formatMyt } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { isServiceError } from '@/services/errors'
 import { merchantService } from '@/services/merchantService'
 import { registryService, type RegistryRow } from '@/services/registryService'
 import { useSession } from '@/stores/sessionStore'
@@ -28,7 +26,7 @@ const STATUS_TEXT: Record<RegistryStatus, string> = { DRAFT: 'Draft', INTERNAL_T
 const STATUS_HINT: Record<RegistryStatus, string> = {
   DRAFT: 'Nobody can choose it for a new flow.',
   INTERNAL_TESTING: 'Only super admins and platform users can build flows on it. Sessions are not charged.',
-  LIMITED_RELEASE: 'Internal users and the merchants ticked under Merchant access (Edit) can choose it.',
+  LIMITED_RELEASE: 'Internal users and the merchants ticked under Merchant access can choose it.',
   ACTIVE: 'Everyone who may create flows can choose it.',
   DEPRECATED: 'Nobody can choose it for a new flow; existing flows keep running.',
 }
@@ -43,37 +41,22 @@ const STATUS_TONE: Record<RegistryStatus, string> = {
 // REQ: DEC-57 — why a version can't become the default (already it, or not Active); undefined when it can.
 const defaultBlocked = (r: RegistryRow) => setDefaultError(r)
 
-const EXAMPLE = '{\n  "workflowCode": "W7",\n  "steps": ["DOCUMENT", "LIVENESS"],\n  "tunable": ["FACE_MATCH", "LIVENESS"]\n}'
-const emptyInput = (): RegistryInput => ({ code: '', name: '', definition: '', accessMerchantIds: [] })
-const inputOf = (e: RegistryRow): RegistryInput => ({ code: e.code, name: e.name, definition: e.definition, accessMerchantIds: e.accessMerchantIds })
-
-// REQ: DEC-115 — Register / Edit: the code, a name and the workflow JSON from the backend. The workflow decides what runs;
-// the portal shows what it read (steps, tunable). Editable at any status; for a version flows use, a changed definition
-// needs a reason, and those flows follow it for new sessions.
-function VersionDialog({ editing, onClose, onDone }: { editing?: RegistryRow; onClose: () => void; onDone: () => void }) {
+// REQ: DEC-56 / DEC-119 — Limited release: the merchants that may choose this version for new flows.
+function AccessDialog({ row, onClose, onDone }: { row: RegistryRow; onClose: () => void; onDone: () => void }) {
   const actor = useSession((s) => s.actor)
-  // REQ: DEC-56 — Limited release: the merchants that may choose this version.
-  const limited = editing?.status === 'LIMITED_RELEASE'
-  const merchants = useLoad(() => (limited ? merchantService.list(actor) : Promise.resolve([])), [actor.userId, limited])
-  const [v, setV] = useState<RegistryInput>(editing ? inputOf(editing) : emptyInput())
-  const [errors, setErrors] = useState<Record<string, string>>({})
+  const merchants = useLoad(() => merchantService.list(actor), [actor.userId])
+  const [ids, setIds] = useState<string[]>(row.accessMerchantIds)
+  const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
-  // REQ: DEC-115 — a changed definition of a version that flows use: say how many, and ask why.
-  const definitionChanged = !!editing && normaliseDefinition(v.definition) !== editing.definition
-  const affects = definitionChanged && editing.flowsUsing > 0 ? editing.flowsUsing : 0
-  const read = v.definition.trim() ? readDefinition(v.definition, v.code).definition : undefined
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
+  const save = async () => {
     setBusy(true)
-    setErrors({})
+    setError(undefined)
     try {
-      if (editing) await registryService.update(editing.code, v, actor)
-      else await registryService.register(v, actor)
-      toast.success(editing ? `${editing.code} updated` : `${v.code.trim()} registered as Draft`)
+      await registryService.setMerchantAccess(row.code, ids, actor)
+      toast.success(`Merchant access for ${row.code} saved`)
       onDone()
-    } catch (err) {
-      if (isServiceError(err) && Array.isArray(err.details)) setErrors(Object.fromEntries((err.details as { field: string; message: string }[]).map((x) => [x.field, x.message])))
-      else setErrors({ form: errorMessage(err) })
+    } catch (e) {
+      setError(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -81,83 +64,30 @@ function VersionDialog({ editing, onClose, onDone }: { editing?: RegistryRow; on
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
-        <form onSubmit={submit} noValidate className="space-y-4">
-          <DialogHeader>
-            <DialogTitle>{editing ? `Edit ${editing.code}` : 'Register workflow version'}</DialogTitle>
-            <DialogDescription>
-              The workflow decides what runs. Paste its definition (JSON): the portal reads the steps and what flows can tune.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
-            <FormField id="r-code" label="Workflow code" hint="W<number>, never reused" error={errors.code}>
-              <Input id="r-code" value={v.code} disabled={!!editing} onChange={(e) => setV({ ...v, code: e.target.value })} aria-invalid={!!errors.code} />
-            </FormField>
-            <FormField id="r-name" label="Name" error={errors.name}>
-              <Input id="r-name" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} aria-invalid={!!errors.name} />
-            </FormField>
+        <DialogHeader>
+          <DialogTitle>Merchant access to {row.code}</DialogTitle>
+          <DialogDescription>Merchants that may choose this version for new flows while it is in Limited release. Internal users always can.</DialogDescription>
+        </DialogHeader>
+        <fieldset className="rounded-md border p-3">
+          <legend className="px-1 text-sm font-medium">Merchant access</legend>
+          <div className="grid gap-1 sm:grid-cols-2">
+            {(merchants.data ?? []).map((m) => (
+              <label key={m.merchantId} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={ids.includes(m.merchantId)}
+                  onChange={(e) => setIds(e.target.checked ? [...ids, m.merchantId] : ids.filter((id) => id !== m.merchantId))}
+                />
+                {m.name}
+              </label>
+            ))}
           </div>
-          <FormField
-            id="r-json"
-            label="Definition (JSON)"
-            hint="From the backend. Read: workflowCode, steps, tunable; other keys are kept."
-            error={errors.definition}
-          >
-            <Textarea
-              id="r-json"
-              rows={8}
-              spellCheck={false}
-              className="font-mono text-xs"
-              placeholder={EXAMPLE}
-              value={v.definition}
-              onChange={(e) => setV({ ...v, definition: e.target.value })}
-              aria-invalid={!!errors.definition}
-            />
-          </FormField>
-          {read && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-md border bg-muted/40 px-3 py-2 text-sm" aria-label="What the portal reads">
-              <dt className="text-muted-foreground">Steps</dt>
-              <dd>{stepsText(read.phases)}</dd>
-              <dt className="text-muted-foreground">Tunable</dt>
-              <dd>{tunableText(read)}</dd>
-            </dl>
-          )}
-          {affects > 0 && (
-            <div className="space-y-3 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-500/40 dark:bg-amber-500/10">
-              <p className="flex gap-2 text-sm" role="status">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
-                <span>
-                  {affects} flow(s) use {editing!.code}. Their new sessions follow the new definition, and Flow Detail shows the settings it allows.
-                </span>
-              </p>
-              <FormField id="r-reason" label="Reason for change" error={errors.reason}>
-                <Input id="r-reason" value={v.reason ?? ''} onChange={(e) => setV({ ...v, reason: e.target.value })} aria-invalid={!!errors.reason} />
-              </FormField>
-            </div>
-          )}
-          {limited && (
-            <fieldset className="rounded-md border p-3">
-              <legend className="px-1 text-sm font-medium">Merchant access</legend>
-              <p className="mb-2 text-xs text-muted-foreground">Merchants that may choose this version for new flows while it is in Limited release. Internal users always can.</p>
-              <div className="grid gap-1 sm:grid-cols-2">
-                {(merchants.data ?? []).map((m) => (
-                  <label key={m.merchantId} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={v.accessMerchantIds.includes(m.merchantId)}
-                      onChange={(e) => setV({ ...v, accessMerchantIds: e.target.checked ? [...v.accessMerchantIds, m.merchantId] : v.accessMerchantIds.filter((id) => id !== m.merchantId) })}
-                    />
-                    {m.name}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          )}
-          {errors.form && <p role="alert" className="text-sm text-destructive">{errors.form}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={busy}>{editing ? 'Save' : 'Register'}</Button>
-          </DialogFooter>
-        </form>
+        </fieldset>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button disabled={busy} onClick={() => void save()}>Save</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -224,17 +154,18 @@ function FlowsUsing({ code }: { code: string }) {
   )
 }
 
-// REQ: DEC-56 … DEC-58, DEC-85, DEC-115 — Super admin only. A record of versions (code, name, workflow JSON); nothing here builds or deploys.
+// REQ: DEC-56 … DEC-58, DEC-85, DEC-115, DEC-119 — Super admin only. The versions are the workflow definitions read from
+// Ballerine (no Register, no Edit); the portal sets only status, Default for new merchants and Merchant access.
 export function RegistryPage() {
   const actor = useSession((s) => s.actor)
-  // REQ: DEC-99 — Registry View is read-only; registering and changing versions needs Manage.
+  // REQ: DEC-99 — Registry View is read-only; changing status, default or Merchant access needs Manage.
   const canManage = useAccess().allows({ platform: 'manageRegistry' })
   const rows = useLoad(() => registryService.list(actor), [actor.userId])
-  const [editing, setEditing] = useState<RegistryRow | 'new'>()
+  const [access, setAccess] = useState<RegistryRow>()
   const [status, setStatus] = useState<RegistryRow>()
   const [open, setOpen] = useState<string>()
   const done = () => {
-    setEditing(undefined)
+    setAccess(undefined)
     setStatus(undefined)
     rows.reload()
   }
@@ -255,10 +186,8 @@ export function RegistryPage() {
         <div>
           <h1 className="text-2xl font-semibold">Workflow Registry</h1>
           <p className="text-sm text-muted-foreground">Versions flows are built on. Active: everyone; Limited release: listed merchants; Internal testing: internal users only.</p>
+          <p className="text-sm text-muted-foreground">Read from Ballerine: a new workflow definition appears here in Draft, and a changed one is picked up as it is.</p>
         </div>
-        <Button className={canManage ? undefined : 'hidden'} onClick={() => setEditing('new')}>
-          <Plus aria-hidden /> Register version
-        </Button>
       </header>
       <section aria-label="Version list" className="overflow-x-auto rounded-lg border bg-card">
         <table className={cn('w-full text-sm', rows.loading && rows.data && 'opacity-60')} aria-busy={rows.loading}>
@@ -298,11 +227,15 @@ export function RegistryPage() {
                       }
                     />
                     <DropdownMenuContent align="end" className="w-72">
-                      <DropdownMenuItem onClick={() => setEditing(r)}>
-                        <Pencil aria-hidden /> Edit
-                      </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => setStatus(r)}>
                         <ArrowRightLeft aria-hidden /> Change status…
+                      </DropdownMenuItem>
+                      <DropdownMenuItem disabled={!!merchantAccessError(r)} onClick={() => setAccess(r)} className="items-start">
+                        <Building2 aria-hidden className="mt-0.5" />
+                        <span>
+                          Merchant access…
+                          {merchantAccessError(r) && <span className="block text-xs text-muted-foreground">{merchantAccessError(r)}</span>}
+                        </span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem disabled={!!defaultBlocked(r)} onClick={() => void setDefault(r)} className="items-start">
@@ -325,7 +258,7 @@ export function RegistryPage() {
                         <FlowsUsing code={r.code} />
                       </div>
                       <div>
-                        {/* REQ: DEC-115 — the workflow JSON as registered, read-only. */}
+                        {/* REQ: DEC-115 / DEC-119 — the workflow JSON as read from Ballerine, read-only. */}
                         <h3 className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground uppercase">
                           Definition (JSON) <CopyButton label="Definition (JSON)" value={r.definition} />
                         </h3>
@@ -339,7 +272,7 @@ export function RegistryPage() {
           ))}
         </table>
       </section>
-      {editing && <VersionDialog editing={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} onDone={done} />}
+      {access && <AccessDialog row={access} onClose={() => setAccess(undefined)} onDone={done} />}
       {status && <StatusDialog row={status} onClose={() => setStatus(undefined)} onDone={done} />}
     </div>
   )

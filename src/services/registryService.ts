@@ -1,17 +1,18 @@
-// Workflow Registry API (mock). DEC-56 … DEC-58, DEC-115. A record only: nothing here builds, deploys or calls the workflow.
-// The workflow decides what runs; a version is its code, a name and the workflow JSON the portal reads (DEC-115).
+// Workflow Registry API (mock). DEC-56 … DEC-58, DEC-115, DEC-119. A record only: nothing here builds, deploys or calls the
+// workflow. The workflow decides what runs; every version is a workflow definition read from Ballerine (DEC-119): the
+// portal never registers or edits one. Only status, Default for new merchants and Merchant access are portal settings.
 //   GET  /registry                    list           → 200 RegistryRow[]           (Super admin)
 //   GET  /registry/selectable?merchantId=  listSelectable → 200 SelectableVersion[]  (anyone who may create flows; DEC-56)
-//   POST /registry                    register       → 201 RegistryEntry | 422 VALIDATION
-//   PUT  /registry/{code}             update         → 200 RegistryEntry | 422 VALIDATION (a reason when flows use it)
+//   PUT  /registry/{code}/access      setMerchantAccess → 200 RegistryEntry | 422 VALIDATION (Limited release only)
 //   POST /registry/{code}/status      changeStatus   → 200 RegistryEntry | 422 VALIDATION
 //   POST /registry/{code}/default     setDefault     → 200 RegistryEntry | 422 VALIDATION
 //   GET  /registry/{code}/flows       flowsUsing     → 200 FlowUsingVersion[] (replaces the Merchant Workflow Directory, DEC-85)
 import { canOnPlatform, isInternal, projectsWhere } from '@/domain/access'
 import { makeAudit } from '@/domain/audit'
-import { definitionChangeError, locksFields, normaliseDefinition, readDefinition, selectableForNewFlow, setDefaultError, statusChangeError, validateRegistryInput, withDefault, type RegistryInput } from '@/domain/registryRules'
-import type { Actor, AuditAction, Flow, RegistryEntry, RegistryStatus, SettingChange, WorkflowCode } from '@/domain/types'
+import { locksFields, merchantAccessError, selectableForNewFlow, setDefaultError, statusChangeError, syncWithBallerine, withDefault } from '@/domain/registryRules'
+import type { Actor, AuditAction, Flow, RegistryEntry, RegistryStatus, WorkflowCode } from '@/domain/types'
 import { now } from '@/lib/clock'
+import { ballerine } from '@/mocks/ballerine'
 import { db } from '@/mocks/mockDb'
 import { accountOf, requireActive } from './accessGuard'
 import { ServiceError } from './errors'
@@ -40,9 +41,8 @@ export interface RegistryService {
   flowsUsing(code: WorkflowCode, actor: Actor): Promise<FlowUsingVersion[]>
   /** REQ: DEC-56 — what this user may choose for a new flow in that merchant (Internal testing: internal users only). */
   listSelectable(actor: Actor, merchantId?: string): Promise<SelectableVersion[]>
-  register(input: RegistryInput, actor: Actor): Promise<RegistryEntry>
-  /** The code never changes; the name, definition and Merchant access can, at any status (DEC-115). */
-  update(code: WorkflowCode, input: RegistryInput, actor: Actor): Promise<RegistryEntry>
+  /** REQ: DEC-56 / DEC-119 — the merchants that may choose a Limited release version. */
+  setMerchantAccess(code: WorkflowCode, merchantIds: readonly string[], actor: Actor): Promise<RegistryEntry>
   changeStatus(code: WorkflowCode, to: RegistryStatus, reason: string, actor: Actor): Promise<RegistryEntry>
   setDefault(code: WorkflowCode, actor: Actor): Promise<RegistryEntry>
 }
@@ -67,33 +67,28 @@ function audit(actor: Actor, action: AuditAction, code: WorkflowCode, details: R
   db.appendAudit(makeAudit({ id: '', now: now(), action, actor, actorRole: 'Super admin', ip: clientIpFor(actor), details: { code, ...details } }))
 }
 
-// REQ: DEC-115 — what is stored: the name, the JSON (pretty-printed) and what the portal read from it.
-const fields = (input: RegistryInput) => {
-  const definition = normaliseDefinition(input.definition)
-  return {
-    name: input.name.trim(),
-    definition,
-    ...readDefinition(definition, input.code).definition!,
-    accessMerchantIds: input.accessMerchantIds.filter((id) => db.state().merchants.some((m) => m.merchantId === id)),
-  }
-}
-
-const compact = (json: string) => JSON.stringify(JSON.parse(json))
 const merchantsText = (ids: readonly string[]) => ids.map((id) => db.state().merchants.find((m) => m.merchantId === id)?.name ?? id).join(', ') || '—'
 
-/** Old and new values for the audit entry: the name, the JSON (compact) and Merchant access. */
-function diff(e: RegistryEntry, next: ReturnType<typeof fields>): SettingChange[] {
-  const out: SettingChange[] = []
-  if (e.name !== next.name) out.push({ field: 'name', from: e.name, to: next.name })
-  if (e.definition !== next.definition) out.push({ field: 'definition', from: compact(e.definition), to: compact(next.definition) })
-  if (merchantsText(e.accessMerchantIds) !== merchantsText(next.accessMerchantIds)) out.push({ field: 'accessMerchantIds', from: merchantsText(e.accessMerchantIds), to: merchantsText(next.accessMerchantIds) })
-  return out
+/**
+ * REQ: DEC-119 — brings the registry in step with Ballerine: new definitions become Draft versions, changed ones replace the
+ * stored JSON. Each is audited by SYSTEM. In the product the backend does this; the mock does it whenever the registry is read.
+ */
+export function syncFromBallerine(): void {
+  const at = now()
+  const sync = syncWithBallerine(db.state().registry, ballerine.definitions(), at.toISOString(), () => newId('wfv'))
+  if (!sync.added.length && !sync.changed.length) return
+  db.setState({ registry: sync.registry })
+  const system = (action: AuditAction, code: WorkflowCode, details: Record<string, unknown>) =>
+    db.appendAudit(makeAudit({ id: '', now: at, action, actor: 'SYSTEM', ip: '-', details: { code, ...details } }))
+  for (const e of sync.added) system('WORKFLOW_REGISTERED', e.code, { name: e.name, phases: e.phases, status: e.status })
+  for (const c of sync.changed) system('WORKFLOW_UPDATED', c.code, { changes: c.changes })
 }
 
 export const mockRegistryService: RegistryService = {
   async list(actor) {
     await simulateNetwork('list registry')
     requireRegistry(actor, 'viewRegistry')
+    syncFromBallerine()
     const flows = db.state().flows
     return wire(db.state().registry.map((e) => ({ ...e, flowsUsing: flows.filter((f) => f.workflowVersion === e.code).length })))
   },
@@ -101,6 +96,7 @@ export const mockRegistryService: RegistryService = {
   async flowsUsing(code, actor) {
     await simulateNetwork('flows using version')
     requireRegistry(actor, 'viewRegistry')
+    syncFromBallerine()
     load(code)
     const s = db.state()
     return wire(
@@ -118,6 +114,7 @@ export const mockRegistryService: RegistryService = {
   async listSelectable(actor, merchantId) {
     await simulateNetwork('list selectable versions')
     if (projectsWhere(accountOf(actor), 'createFlows', db.state().projects).length === 0) throw new ServiceError('FORBIDDEN', 'You do not have permission to create flows.')
+    syncFromBallerine()
     return wire(
       selectableForNewFlow(db.state().registry, { internal: isInternal(accountOf(actor)), merchantId: merchantId ?? accountOf(actor).merchantId }).map(({ code, name, phases, faceMatchMethod, configurableChecks, riskMinimumsPerFlow, isDefault }) => ({
         code,
@@ -131,48 +128,21 @@ export const mockRegistryService: RegistryService = {
     )
   },
 
-  async register(input, actor) {
-    await simulateNetwork('register workflow')
-    requireActive(actor)
-    requireRegistry(actor)
-    const errors = validateRegistryInput(input, db.state().registry.map((e) => e.code))
-    if (errors.length) throw validation(errors)
-    const at = now().toISOString()
-    const entry: RegistryEntry = {
-      entryId: newId('wfv'),
-      code: input.code.trim(),
-      ...fields(input),
-      status: 'DRAFT',
-      isDefault: false,
-      registeredAt: at,
-      registeredBy: actor.fullName,
-      updatedAt: at,
-      updatedBy: actor.fullName,
-    }
-    db.setState((st) => ({ registry: [...st.registry, entry] }))
-    audit(actor, 'WORKFLOW_REGISTERED', entry.code, { name: entry.name, phases: entry.phases })
-    return wire(entry)
-  },
-
-  async update(code, input, actor) {
-    await simulateNetwork('update workflow')
+  // REQ: DEC-56 / DEC-119 — Merchant access is the only setting besides status and default; Limited release only.
+  async setMerchantAccess(code, merchantIds, actor) {
+    await simulateNetwork('set merchant access')
     requireActive(actor)
     requireRegistry(actor)
     const e = load(code)
-    if (input.code.trim() !== code) throw validation([{ field: 'code', message: 'The workflow code cannot be changed.' }])
-    const errors = validateRegistryInput(input, db.state().registry.filter((x) => x.code !== code).map((x) => x.code))
-    if (errors.length) throw validation(errors)
-    const next = fields(input)
-    const changes = diff(e, next)
-    if (!changes.length) throw validation([{ field: 'form', message: 'There are no changes to save.' }])
-    // REQ: DEC-115 — editable at any status; flows using it follow the new definition for new sessions, so say why.
-    const flowsUsing = db.state().flows.filter((f) => f.workflowVersion === code).length
-    const blocked = definitionChangeError(flowsUsing, changes.some((c) => c.field === 'definition'), input.reason)
-    if (blocked) throw validation([{ field: 'reason', message: blocked }])
-    const at = now().toISOString()
-    const updated: RegistryEntry = { ...e, ...next, updatedAt: at, updatedBy: actor.fullName }
+    const blocked = merchantAccessError(e)
+    if (blocked) throw validation([{ field: 'accessMerchantIds', message: blocked }])
+    const ids = [...new Set(merchantIds)].filter((id) => db.state().merchants.some((m) => m.merchantId === id))
+    const from = merchantsText(e.accessMerchantIds)
+    const to = merchantsText(ids)
+    if (ids.length === e.accessMerchantIds.length && ids.every((id) => e.accessMerchantIds.includes(id))) throw validation([{ field: 'form', message: 'There are no changes to save.' }])
+    const updated: RegistryEntry = { ...e, accessMerchantIds: ids, updatedAt: now().toISOString(), updatedBy: actor.fullName }
     put(updated)
-    audit(actor, 'WORKFLOW_UPDATED', code, { changes, ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}) })
+    audit(actor, 'WORKFLOW_UPDATED', code, { changes: [{ field: 'accessMerchantIds', from, to }] })
     return wire(updated)
   },
 

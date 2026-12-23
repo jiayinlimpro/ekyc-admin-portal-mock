@@ -617,8 +617,8 @@ export interface RegistryEntry {
   entryId: string // wfv_… — the internal key; people use the code (W1 … W5) (DEC-97)
   code: WorkflowCode
   name: string
-  // REQ: DEC-115 — the workflow JSON pasted from the backend, as stored (pretty-printed). The workflow decides what runs;
-  // the four fields below are only what the portal read from it at save (registryRules.readDefinition).
+  // REQ: DEC-115 / DEC-119 — the workflow JSON read from Ballerine, as stored (pretty-printed). The workflow decides what
+  // runs; code, name and the four fields below are only what the portal read from it (registryRules.readDefinition).
   definition: string
   phases: OnboardingPhase[] // `steps`, in order; ID_CAPTURE first
   faceMatchMethod: FaceMatchMethod // follows from the steps (SELFIE → ID vs selfie); labels the case page only
@@ -627,11 +627,11 @@ export interface RegistryEntry {
   accessMerchantIds: string[] // REQ: DEC-56 — Limited release: the merchants that may choose it (internal users always may)
   status: RegistryStatus
   isDefault: boolean // REQ: DEC-57 — "Default for new merchants"
-  activatedAt?: string // set the first time it becomes Active; locks most fields
+  activatedAt?: string // set the first time merchants could build on it (Limited release or Active)
   registeredAt: string
-  registeredBy: string
+  registeredBy: string // REQ: DEC-119 — SYSTEM: found in Ballerine
   updatedAt: string
-  updatedBy: string
+  updatedBy: string // SYSTEM for a Ballerine change; the person for a status, default or access change
 }
 
 /** A validation or rule failure, shown next to `field` (or as a toast when the field is not on screen). */

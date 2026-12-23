@@ -4,6 +4,7 @@
 import { diffFlow, newFlowSettings } from '@/domain/flowSettings'
 import { DEFAULT_RISK_MINIMUMS } from '@/domain/openQuestions'
 import { readDefinition } from '@/domain/registryRules'
+import { ballerine } from '@/mocks/ballerine'
 import { PROJECT_SETTING_DEFAULTS } from '@/domain/projectSettings'
 import type { DocumentType, Flow, FlowRevision, FlowSettings, FlowStatus, Project, RegistryEntry, RiskScores, ThresholdChoice } from '@/domain/types'
 import { fx, stableId } from '@/lib/ids'
@@ -15,33 +16,37 @@ const SYSTEM = { userId: 'SYSTEM' as const, fullName: 'SYSTEM' as const }
 
 export function buildRegistry(now: Date): RegistryEntry[] {
   const ago = (days: number) => new Date(now.getTime() - days * DAY).toISOString()
-  // REQ: DEC-115 — each version is its code, a name and the workflow JSON from the backend; the rest is read from the JSON.
-  const entry = (e: Pick<RegistryEntry, 'code' | 'name' | 'status' | 'isDefault'> & Partial<Pick<RegistryEntry, 'accessMerchantIds'>>, days: number, steps: string[], tunable: string[]): RegistryEntry => {
-    const definition = JSON.stringify({ workflowCode: e.code, steps, tunable }, null, 2)
-    return {
-      entryId: stableId('wfv', e.code),
-      accessMerchantIds: [],
-      ...e,
-      definition,
-      ...readDefinition(definition, e.code).definition!,
-      activatedAt: e.status === 'LIMITED_RELEASE' || e.status === 'ACTIVE' || e.status === 'DEPRECATED' ? ago(days) : undefined,
-      registeredAt: ago(days),
-      registeredBy: ADMIN.fullName,
-      updatedAt: ago(days),
-      updatedBy: ADMIN.fullName,
-    }
+  // REQ: DEC-119 — the versions are the workflow definitions in Ballerine (src/mocks/ballerine.ts); code, name, steps and
+  // tunable are read from them. Only the portal settings below (status, default, Merchant access) are seeded here; a
+  // definition without settings here starts in Draft when the registry is next read.
+  const settings = (e: Pick<RegistryEntry, 'status' | 'isDefault'> & Partial<Pick<RegistryEntry, 'accessMerchantIds'>>, days: number) => ({ ...e, days })
+  const PORTAL: Record<string, ReturnType<typeof settings>> = {
+    W1: settings({ status: 'ACTIVE', isDefault: true }, 400), // REQ: DEC-57 — the default for new merchants
+    W3: settings({ status: 'ACTIVE', isDefault: false }, 300),
+    W4: settings({ status: 'ACTIVE', isDefault: false }, 300),
+    W5: settings({ status: 'LIMITED_RELEASE', accessMerchantIds: [fx('MER-0001')], isDefault: false }, 10), // REQ: DEC-56 — Limited release to Atoz
+    W6: settings({ status: 'INTERNAL_TESTING', isDefault: false }, 3), // REQ: DEC-56 — internal users only; not charged
   }
-  const THRESHOLDS = ['FACE_MATCH', 'LIVENESS']
-  // REQ: DEC-58 — FRS initial records.
-  return [
-    entry({ code: 'W1', name: 'ID + Selfie + Liveness', status: 'ACTIVE', isDefault: true }, 400, ['DOCUMENT', 'SELFIE', 'LIVENESS'], THRESHOLDS),
-    entry({ code: 'W3', name: 'ID + Liveness', status: 'ACTIVE', isDefault: false }, 300, ['DOCUMENT', 'LIVENESS'], THRESHOLDS),
-    entry({ code: 'W4', name: 'ID + Liveness + Risk Assessment', status: 'ACTIVE', isDefault: false }, 300, ['DOCUMENT', 'LIVENESS', 'RISK'], THRESHOLDS),
-    // REQ: DEC-107 / DEC-56 — W5 = W4 with the risk minimums set per flow; Limited release to Atoz.
-    entry({ code: 'W5', name: 'ID + Liveness + component risk', status: 'LIMITED_RELEASE', accessMerchantIds: [fx('MER-0001')], isDefault: false }, 10, ['DOCUMENT', 'LIVENESS', 'RISK'], [...THRESHOLDS, 'RISK_MINIMUMS']),
-    // REQ: DEC-56 — Internal testing: only super admins and platform staff can build flows on it; not charged.
-    entry({ code: 'W6', name: 'ID + Liveness (next engine build)', status: 'INTERNAL_TESTING', isDefault: false }, 3, ['DOCUMENT', 'LIVENESS'], THRESHOLDS),
-  ]
+  return ballerine.definitions().flatMap((definition) => {
+    const read = readDefinition(definition).definition!
+    const p = PORTAL[read.code]
+    if (!p) return []
+    const { days, ...portal } = p
+    return [
+      {
+        entryId: stableId('wfv', read.code),
+        accessMerchantIds: [],
+        ...read,
+        definition,
+        ...portal,
+        activatedAt: portal.status === 'LIMITED_RELEASE' || portal.status === 'ACTIVE' || portal.status === 'DEPRECATED' ? ago(days) : undefined,
+        registeredAt: ago(days),
+        registeredBy: SYSTEM.fullName,
+        updatedAt: ago(days),
+        updatedBy: ADMIN.fullName, // the last status change
+      },
+    ]
+  })
 }
 
 interface FlowSpec {

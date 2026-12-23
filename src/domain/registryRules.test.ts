@@ -1,26 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { defaultVersion, definitionChangeError, internalOnlyFlow, internalOnlySession, readDefinition, selectableForNewFlow, setDefaultError, statusChangeError, validateRegistryInput, withDefault, type RegistryInput } from './registryRules'
+import { defaultVersion, internalOnlyFlow, internalOnlySession, merchantAccessError, readDefinition, selectableForNewFlow, setDefaultError, statusChangeError, syncWithBallerine, withDefault } from './registryRules'
 import type { RegistryEntry, RegistryStatus } from './types'
 
-const W5 = { workflowCode: 'W5', steps: ['DOCUMENT', 'LIVENESS', 'RISK'], tunable: ['FACE_MATCH', 'LIVENESS', 'RISK_MINIMUMS'] }
+const W5 = { workflowCode: 'W5', name: 'ID + Liveness + component risk', steps: ['DOCUMENT', 'LIVENESS', 'RISK'], tunable: ['FACE_MATCH', 'LIVENESS', 'RISK_MINIMUMS'] }
 const json = (o: Record<string, unknown>) => JSON.stringify(o)
-
-const input = (overrides: Partial<RegistryInput> = {}): RegistryInput => ({
-  code: 'W5',
-  name: 'ID + Liveness + component risk',
-  definition: json(W5),
-  accessMerchantIds: [],
-  ...overrides,
-})
+const pretty = (o: Record<string, unknown>) => JSON.stringify(o, null, 2)
 
 const entry = (code: string, status: RegistryStatus, isDefault = false): RegistryEntry => {
-  const definition = json({ ...W5, workflowCode: code })
+  const definition = pretty({ ...W5, workflowCode: code, name: code })
   return {
     entryId: `wfv_test${code.toLowerCase().padStart(20, '0')}`,
+    ...readDefinition(pretty(W5)).definition!,
     code,
     name: code,
     definition,
-    ...readDefinition(definition, code).definition!,
     accessMerchantIds: [],
     status,
     isDefault,
@@ -32,18 +25,20 @@ const entry = (code: string, status: RegistryStatus, isDefault = false): Registr
   }
 }
 
-const message = (o: unknown, code = 'W5') => readDefinition(typeof o === 'string' ? o : JSON.stringify(o), code).errors[0]?.message
+const message = (o: unknown) => readDefinition(typeof o === 'string' ? o : JSON.stringify(o)).errors[0]?.message
 
-describe('registry: the workflow JSON (DEC-115)', () => {
-  it('Given W5’s workflow JSON, then the portal reads its steps, its tunables and risk minimums per flow; other keys are ignored', () => {
-    expect(readDefinition(json({ ...W5, stateMachine: 'onboard_v5' }), 'W5')).toEqual({
-      definition: { phases: ['ID_CAPTURE', 'LIVENESS_CHECK', 'RISK_ASSESSMENT'], faceMatchMethod: 'ID_VS_LIVENESS', configurableChecks: ['FACE_MATCH', 'LIVENESS'], riskMinimumsPerFlow: true },
+describe('registry: the workflow JSON (DEC-115, DEC-119)', () => {
+  it('Given W5’s workflow JSON, then the portal reads its code, name, steps, tunables and risk minimums per flow; other keys are ignored', () => {
+    expect(readDefinition(json({ ...W5, stateMachine: 'onboard_v5' }))).toEqual({
+      definition: { code: 'W5', name: 'ID + Liveness + component risk', phases: ['ID_CAPTURE', 'LIVENESS_CHECK', 'RISK_ASSESSMENT'], faceMatchMethod: 'ID_VS_LIVENESS', configurableChecks: ['FACE_MATCH', 'LIVENESS'], riskMinimumsPerFlow: true },
       errors: [],
     })
   })
 
   it('Given a version with a SELFIE step, then the face is matched ID vs selfie, not entered by anyone; without RISK_MINIMUMS the minimums are fixed', () => {
-    expect(readDefinition(json({ workflowCode: 'W1', steps: ['DOCUMENT', 'SELFIE', 'LIVENESS'], tunable: ['LIVENESS', 'FACE_MATCH'] }), 'W1').definition).toEqual({
+    expect(readDefinition(json({ workflowCode: 'W1', name: 'ID + Selfie + Liveness', steps: ['DOCUMENT', 'SELFIE', 'LIVENESS'], tunable: ['LIVENESS', 'FACE_MATCH'] })).definition).toEqual({
+      code: 'W1',
+      name: 'ID + Selfie + Liveness',
       phases: ['ID_CAPTURE', 'SELFIE_CAPTURE', 'LIVENESS_CHECK'],
       faceMatchMethod: 'ID_VS_SELFIE',
       configurableChecks: ['FACE_MATCH', 'LIVENESS'],
@@ -51,12 +46,13 @@ describe('registry: the workflow JSON (DEC-115)', () => {
     })
   })
 
-  it('Given a JSON the portal can’t read, then one message under the field', () => {
-    expect(message('  ')).toBe('Paste the definition (JSON).')
+  it('Given a JSON the portal can’t read, then one message saying why', () => {
+    expect(message('  ')).toBe('The definition is empty.')
     expect(message('{ steps: [')).toBe('This is not valid JSON.')
     expect(message([W5])).toMatch(/must be a JSON object/)
     expect(message({ ...W5, workflowCode: undefined })).toBe('The JSON has no "workflowCode".')
-    expect(message({ ...W5, workflowCode: 'W4' })).toBe('This JSON is for W4, not W5.')
+    expect(message({ ...W5, workflowCode: 'v5x' })).toBe('"workflowCode" must follow the format W<number>, e.g., W5.') // DEC-116
+    expect(message({ ...W5, name: ' ' })).toBe('The JSON has no "name".')
     expect(message({ ...W5, steps: [] })).toMatch(/needs "steps"/)
     expect(message({ ...W5, steps: ['DOCUMENT', 'FACE', 'LIVENESS'] })).toBe('Unknown step "FACE". Steps are DOCUMENT, SELFIE, LIVENESS, RISK.')
     expect(message({ ...W5, steps: ['DOCUMENT', 'LIVENESS', 'LIVENESS'] })).toBe('A step is listed twice.')
@@ -72,22 +68,48 @@ describe('registry: the workflow JSON (DEC-115)', () => {
   })
 })
 
-describe('registry: register and edit (DEC-115)', () => {
-  it('Given a code, a name and a readable JSON, then no errors', () => {
-    expect(validateRegistryInput(input(), ['W1', 'W3', 'W4'])).toEqual([])
+describe('registry: read from Ballerine (DEC-119)', () => {
+  const AT = '2026-12-23T02:00:00.000Z'
+  const ids = () => 'wfv_new'
+  const W3 = { workflowCode: 'W3', name: 'ID + Liveness', steps: ['DOCUMENT', 'LIVENESS'], tunable: ['FACE_MATCH', 'LIVENESS'] }
+  const registry = [{ ...entry('W3', 'ACTIVE', true), ...readDefinition(pretty(W3)).definition!, definition: pretty(W3) }]
+
+  it('Given the same definitions, then nothing changes', () => {
+    expect(syncWithBallerine(registry, [json(W3)], AT, ids)).toEqual({ registry, added: [], changed: [] })
   })
 
-  it('Given a bad or reused code, or no name, then the FRS messages', () => {
-    expect(validateRegistryInput(input({ code: 'v5x' }), [])[0].message).toBe('Workflow code must follow the format W<number>, e.g., W5')
-    expect(validateRegistryInput(input({ code: 'W4' }), ['W4']).map((e) => e.message)).toEqual(['Workflow code already exists', 'This JSON is for W5, not W4.'])
-    expect(validateRegistryInput(input({ name: ' ' }), [])).toEqual([{ field: 'name', message: 'Workflow name cannot be empty' }])
+  it('Given a new definition, then it becomes a Draft version found by SYSTEM, read from its JSON, with no merchants and not the default', () => {
+    const sync = syncWithBallerine(registry, [json(W3), json({ ...W5, workflowCode: 'W7', name: 'Next' })], AT, ids)
+    expect(sync.added).toEqual([
+      expect.objectContaining({ entryId: 'wfv_new', code: 'W7', name: 'Next', status: 'DRAFT', isDefault: false, accessMerchantIds: [], phases: ['ID_CAPTURE', 'LIVENESS_CHECK', 'RISK_ASSESSMENT'], riskMinimumsPerFlow: true, registeredAt: AT, registeredBy: 'SYSTEM', updatedBy: 'SYSTEM' }),
+    ])
+    expect(sync.registry.map((e) => e.code)).toEqual(['W3', 'W7'])
+    expect(sync.added[0].definition).toBe(pretty({ ...W5, workflowCode: 'W7', name: 'Next' })) // stored pretty-printed
   })
 
-  it('Given a changed definition, then a reason is needed only when flows use the version (DEC-115)', () => {
-    expect(definitionChangeError(7, true, ' ')).toBe('Reason for change is required: 7 flow(s) use this version.')
-    expect(definitionChangeError(7, true, 'Engine adds risk')).toBeUndefined()
-    expect(definitionChangeError(0, true, undefined)).toBeUndefined()
-    expect(definitionChangeError(7, false, undefined)).toBeUndefined() // a rename needs no reason
+  it('Given a changed definition, then the version follows it; status, default and Merchant access stay; the old and new name and JSON are kept for the audit', () => {
+    const next = { ...W3, name: 'ID + Liveness + Risk', steps: ['DOCUMENT', 'LIVENESS', 'RISK'] }
+    const sync = syncWithBallerine(registry, [json(next)], AT, ids)
+    expect(sync.registry[0]).toMatchObject({ code: 'W3', name: 'ID + Liveness + Risk', phases: ['ID_CAPTURE', 'LIVENESS_CHECK', 'RISK_ASSESSMENT'], status: 'ACTIVE', isDefault: true, updatedAt: AT, updatedBy: 'SYSTEM' })
+    expect(sync.changed).toEqual([
+      {
+        code: 'W3',
+        changes: [
+          { field: 'name', from: 'ID + Liveness', to: 'ID + Liveness + Risk' },
+          { field: 'definition', from: json(W3), to: json(next) },
+        ],
+      },
+    ])
+  })
+
+  it('Given an unreadable definition, or a version no longer in Ballerine, then not handled: skipped, and kept as it was', () => {
+    const sync = syncWithBallerine(registry, ['{ not json', json({ ...W5, workflowCode: 'W8', steps: [] })], AT, ids)
+    expect(sync).toEqual({ registry, added: [], changed: [] })
+  })
+
+  it('Given Merchant access, then only while Limited release (DEC-56)', () => {
+    expect(merchantAccessError(entry('W5', 'LIMITED_RELEASE'))).toBeUndefined()
+    for (const s of ['DRAFT', 'INTERNAL_TESTING', 'ACTIVE', 'DEPRECATED'] as const) expect(merchantAccessError(entry('W5', s)), s).toBe('Merchant access applies only while the version is in Limited release.')
   })
 })
 

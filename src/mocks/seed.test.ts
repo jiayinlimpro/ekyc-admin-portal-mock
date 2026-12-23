@@ -5,7 +5,8 @@ import { isClaimActive } from '@/domain/claimRules'
 import { inCooldown, revisionLabel, validateProjectName } from '@/domain/flowRules'
 import { validateFlow } from '@/domain/flowSettings'
 import { evaluateRisk } from '@/domain/checkRules'
-import { hasRisk, readDefinition, validateRegistryInput } from '@/domain/registryRules'
+import { hasRisk, readDefinition } from '@/domain/registryRules'
+import { ballerine } from '@/mocks/ballerine'
 import { caseInputOf, ENGINE_THRESHOLDS, idCaptureMetrics, selfiePasses } from '@/domain/telemetry'
 import { grantsOf, SYSTEM_ROLE_IDS } from '@/domain/roles'
 import { VERIFICATION_STATUSES, type UserAccount } from '@/domain/types'
@@ -346,10 +347,11 @@ describe('projects, flows and registry (DEC-56 … DEC-58, DEC-90 … DEC-95)', 
     expect(db.registry.map((e) => `${e.code}:${e.status}`)).toEqual(['W1:ACTIVE', 'W3:ACTIVE', 'W4:ACTIVE', 'W5:LIMITED_RELEASE', 'W6:INTERNAL_TESTING'])
     expect(db.registry.filter((e) => e.riskMinimumsPerFlow).map((e) => e.code)).toEqual(['W5'])
     expect(db.registry.filter((e) => e.isDefault).map((e) => e.code)).toEqual(['W1'])
+    // REQ: DEC-119 — every version is a Ballerine definition, stored as Ballerine hands it over.
+    expect(db.registry.map((e) => e.definition)).toEqual(ballerine.definitions())
     for (const e of db.registry) {
-      expect(validateRegistryInput({ code: e.code, name: e.name, definition: e.definition, accessMerchantIds: e.accessMerchantIds }, [])).toEqual([])
       // REQ: DEC-115 — what the portal stores is exactly what it reads from the version's JSON.
-      expect(readDefinition(e.definition, e.code).definition).toEqual({ phases: e.phases, faceMatchMethod: e.faceMatchMethod, configurableChecks: e.configurableChecks, riskMinimumsPerFlow: e.riskMinimumsPerFlow })
+      expect(readDefinition(e.definition).definition).toEqual({ code: e.code, name: e.name, phases: e.phases, faceMatchMethod: e.faceMatchMethod, configurableChecks: e.configurableChecks, riskMinimumsPerFlow: e.riskMinimumsPerFlow })
     }
   })
 

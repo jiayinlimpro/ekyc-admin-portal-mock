@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Actor, AuditAction, FlowSettings } from '@/domain/types'
 import { db } from '@/mocks/mockDb'
+import { ballerine } from '@/mocks/ballerine'
 import { ADMIN, ALI, HAFIZ, NOW, OWNER, SITI } from '@/test/factories'
 import { auditService } from './auditService'
 import { devService } from './devService'
@@ -87,8 +88,12 @@ describe('flowService access (DEC-70, DEC-75)', () => {
     const f = await flowService.create(fx('PRJ-0003'), { name: 'Students', description: 'University sign-ups', workflowVersion: 'W3' }, ADMIN)
     expect(f).toMatchObject({ projectId: fx('PRJ-0003'), merchantId: fx('MER-0002'), status: 'DRAFT', workflowVersion: 'W3' })
     expect(f.settings.checks.LIVENESS.threshold).toEqual({ preset: 'STANDARD' })
+    // REQ: DEC-119 — a new definition in Ballerine comes in as Draft.
     const v5 = db.state().registry.find((e) => e.code === 'W5')!
-    await registryService.register({ code: 'W7', name: 'Next gen', definition: v5.definition.replace('"W5"', '"W7"'), accessMerchantIds: [] }, ADMIN)
+    vi.spyOn(ballerine, 'definitions').mockReturnValue([...ballerine.definitions(), v5.definition.replace('"W5"', '"W7"')])
+    await registryService.list(ADMIN)
+    vi.restoreAllMocks()
+    expect(db.state().registry.find((e) => e.code === 'W7')?.status).toBe('DRAFT')
     await expectError(flowService.create(fx('PRJ-0003'), { name: 'Next gen', description: '', workflowVersion: 'W7' }, ADMIN), 'VALIDATION', 'Choose a workflow version available to this merchant.')
     // REQ: DEC-56 — Internal testing (W6): internal users anywhere, never a merchant; Limited release (W5): Atoz, besides internal users.
     expect(await flowService.create(fx('PRJ-0003'), { name: 'Engine trial', description: '', workflowVersion: 'W6' }, ADMIN)).toMatchObject({ workflowVersion: 'W6' })

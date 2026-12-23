@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { routes } from '@/app/routes'
+import { ballerine } from '@/mocks/ballerine'
 import { db } from '@/mocks/mockDb'
 import { devService } from '@/services/devService'
 import { DEFAULT_DEV_FLAGS, useDevFlags } from '@/stores/devFlagsStore'
@@ -29,20 +30,32 @@ beforeEach(async () => {
   await devService.resetDemoData()
   useSession.getState().switchUser(ADMIN)
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
-describe('Workflow Registry (DEC-56 … DEC-58)', () => {
-  it('Given W5 in Limited release, then Edit shows Merchant access; ticking Vantage gives it access (DEC-56)', async () => {
+describe('Workflow Registry (DEC-56 … DEC-58, DEC-119)', () => {
+  it('Given W5 in Limited release, then Merchant access… lists the merchants; ticking Vantage gives it access (DEC-56, DEC-119)', async () => {
     renderAt('/registry')
-    await action('W5', 'Edit')
+    await action('W5', /Merchant access/)
     const access = within(await screen.findByRole('group', { name: 'Merchant access' }))
-    expect((access.getByLabelText('Atoz Software Tech') as HTMLInputElement).checked).toBe(true)
+    expect((await access.findByLabelText('Atoz Software Tech') as HTMLInputElement).checked).toBe(true)
     fireEvent.click(access.getByLabelText(/Vantage/))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(entry('W5').accessMerchantIds).toHaveLength(2))
-    await action('W4', 'Edit')
-    await screen.findByRole('dialog')
-    expect(screen.queryByRole('group', { name: 'Merchant access' })).toBeNull() // only for Limited release
+  })
+
+  it('Given Ballerine, then no Register version and no Edit; a new definition shows on the next load as Draft, by SYSTEM (DEC-119)', async () => {
+    vi.spyOn(ballerine, 'definitions').mockReturnValue([...ballerine.definitions(), JSON.stringify({ workflowCode: 'W7', name: 'Next gen', steps: ['DOCUMENT', 'LIVENESS'], tunable: ['FACE_MATCH', 'LIVENESS'] })])
+    renderAt('/registry')
+    const w7 = await row('W7')
+    expect(screen.queryByRole('button', { name: /Register version/ })).toBeNull()
+    expect(screen.getByText(/Read from Ballerine/)).toBeTruthy()
+    expect(w7.textContent).toContain('Next gen')
+    expect(w7.textContent).toContain('Draft')
+    expect(w7.textContent).toContain('Document → Liveness')
+    expect(w7.textContent).toContain('SYSTEM')
   })
 
   it('Given Change status, then every other status is offered, with what it means (DEC-56)', async () => {
@@ -79,41 +92,6 @@ describe('Workflow Registry (DEC-56 … DEC-58)', () => {
     expect(await screen.findByRole('button', { name: 'Switch project. Current: SME app' })).toBeTruthy()
   })
 
-  it('Given Register version, then only code, name and the workflow JSON; the dialog shows what it reads; a used code is refused; W7 is registered as Draft (DEC-115)', async () => {
-    renderAt('/registry')
-    await row('W1')
-    fireEvent.click(screen.getByRole('button', { name: /Register version/ }))
-    const dialog = within(await screen.findByRole('dialog'))
-    expect(dialog.getAllByRole('textbox').map((x) => x.id)).toEqual(['r-code', 'r-name', 'r-json'])
-    expect(dialog.queryByRole('checkbox')).toBeNull()
-    fireEvent.change(dialog.getByLabelText('Workflow code'), { target: { value: 'W4' } })
-    fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Duplicate' } })
-    fireEvent.change(dialog.getByLabelText('Definition (JSON)'), { target: { value: '{"workflowCode": "W7", "steps": ["DOCUMENT", "LIVENESS"], "tunable": ["FACE_MATCH", "LIVENESS"]}' } })
-    fireEvent.click(dialog.getByRole('button', { name: 'Register' }))
-    expect(await dialog.findByText('Workflow code already exists')).toBeTruthy()
-    expect(dialog.getByText('This JSON is for W7, not W4.')).toBeTruthy()
-    fireEvent.change(dialog.getByLabelText('Workflow code'), { target: { value: 'W7' } })
-    expect(within(dialog.getByLabelText('What the portal reads')).getByText('Document → Liveness')).toBeTruthy()
-    fireEvent.click(dialog.getByRole('button', { name: 'Register' }))
-    await waitFor(() => expect(entry('W7')).toMatchObject({ status: 'DRAFT', name: 'Duplicate', phases: ['ID_CAPTURE', 'LIVENESS_CHECK'] }))
-  })
-
-  it('Given Active W4 used by flows, when its definition changes, then the dialog says how many flows follow it and asks for a reason (DEC-115)', async () => {
-    renderAt('/registry')
-    await action('W4', 'Edit')
-    const json = (await screen.findByLabelText('Definition (JSON)')) as HTMLTextAreaElement
-    expect(json.readOnly).toBe(false)
-    expect(screen.queryByLabelText('Reason for change')).toBeNull() // nothing changed yet
-    fireEvent.change(json, { target: { value: '{"workflowCode": "W4", "steps": ["DOCUMENT", "SELFIE", "LIVENESS", "RISK"], "tunable": ["FACE_MATCH", "LIVENESS"]}' } })
-    const flows = db.state().flows.filter((f) => f.workflowVersion === 'W4').length
-    expect(screen.getByRole('status').textContent).toContain(`${flows} flow(s) use W4`)
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText(`Reason for change is required: ${flows} flow(s) use this version.`)).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('Reason for change'), { target: { value: 'Engine adds a selfie step' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(entry('W4').phases).toContain('SELFIE_CAPTURE'))
-  })
-
   it('Given the default W1, then deprecating it is refused until another version is the default', async () => {
     renderAt('/registry')
     await action('W1', /Change status/)
@@ -125,10 +103,15 @@ describe('Workflow Registry (DEC-56 … DEC-58)', () => {
     await waitFor(() => expect(entry('W3').isDefault).toBe(true))
   })
 
-  it('Given the actions menu, then Edit, Change status and Make default; Make default is disabled with the reason when the version is the default or not Active (DEC-57, DEC-78)', async () => {
+  it('Given the actions menu, then Change status, Merchant access and Make default; each is disabled with the reason when the state blocks it (DEC-57, DEC-78, DEC-119)', async () => {
     renderAt('/registry')
     fireEvent.click(within(await row('W1')).getByRole('button', { name: 'Actions for W1' }))
-    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent!.trim())).toEqual(['Edit', 'Change status…', 'Make default for new merchantsThis version is already the default.'])
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent!.trim())).toEqual([
+      'Change status…',
+      'Merchant access…Merchant access applies only while the version is in Limited release.',
+      'Make default for new merchantsThis version is already the default.',
+    ])
+    expect(screen.getByRole('menuitem', { name: /Merchant access/ }).getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('menuitem', { name: /Make default/ }).getAttribute('aria-disabled')).toBe('true')
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
